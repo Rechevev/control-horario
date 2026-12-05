@@ -1,0 +1,117 @@
+<?php
+/**
+ * Catálogo de clientes (compartido). Las horas mostradas respetan la propiedad:
+ * el usuario ve sus horas; el admin, las de todos o las de "Ver datos de".
+ */
+require __DIR__ . '/../includes/bootstrap.php';
+requireLogin();
+
+$buscar = trim((string) ($_GET['q'] ?? ''));
+$estado = isAdmin() && in_array($_GET['estado'] ?? '', ['inactivos', 'todos'], true) ? $_GET['estado'] : 'activos';
+$porPag = 30;
+
+$where = '1=1';
+$params = [];
+if ($estado === 'activos') {
+    $where .= ' AND c.activo = 1';
+} elseif ($estado === 'inactivos') {
+    $where .= ' AND c.activo = 0';
+}
+if ($buscar !== '') {
+    $like = '%' . addcslashes($buscar, '%_\\') . '%';
+    $where .= ' AND (c.nombre LIKE :q1 OR c.nif LIKE :q2 OR c.email LIKE :q3)';
+    $params += [':q1' => $like, ':q2' => $like, ':q3' => $like];
+}
+
+$total        = (int) query("SELECT COUNT(*) FROM clientes c WHERE $where", $params)->fetchColumn();
+$totalPaginas = max(1, (int) ceil($total / $porPag));
+$pagina       = min(intParam($_GET, 'pagina') ?? 1, $totalPaginas);
+$offset       = ($pagina - 1) * $porPag;
+
+// Horas por cliente filtradas por propietario (ownerScope dentro de la subconsulta)
+[$own, $ownParams] = ownerScope('f');
+$seg = sqlSegundos('f');
+$clientes = query(
+    "SELECT c.*, COALESCE(h.segundos, 0) AS segundos, h.ultimo,
+            (SELECT COUNT(*) FROM proyectos p WHERE p.cliente_id = c.id AND p.activo = 1) AS proyectos
+       FROM clientes c
+  LEFT JOIN (SELECT f.cliente_id, SUM($seg) AS segundos, MAX(f.inicio) AS ultimo
+               FROM fichajes f WHERE $own GROUP BY f.cliente_id) h ON h.cliente_id = c.id
+      WHERE $where
+      ORDER BY c.nombre
+      LIMIT $porPag OFFSET $offset",
+    $params + $ownParams
+)->fetchAll();
+
+$etiquetaHoras = !isAdmin() ? 'Mis horas' : (viewingUserId() === null ? 'Horas (todos)' : 'Horas');
+$pageTitle = 'Clientes';
+require __DIR__ . '/../templates/header.php';
+?>
+<section class="card">
+  <div class="card-head">
+    <form method="get" class="search search-row">
+      <input type="search" name="q" value="<?= e($buscar) ?>" placeholder="Buscar por nombre, NIF o email…">
+      <?php if (isAdmin()): ?>
+        <select name="estado" data-autosubmit aria-label="Estado">
+          <option value="activos">Activos</option>
+          <option value="inactivos" <?= $estado === 'inactivos' ? 'selected' : '' ?>>Inactivos</option>
+          <option value="todos" <?= $estado === 'todos' ? 'selected' : '' ?>>Todos</option>
+        </select>
+      <?php endif; ?>
+    </form>
+    <div class="btn-row">
+      <?php if (isAdmin()): ?><a href="clientes_importar.php" class="btn"><?= icon('upload') ?> Importar</a><?php endif; ?>
+      <a href="cliente_form.php" class="btn btn-primary"><?= icon('plus') ?> Nuevo cliente</a>
+    </div>
+  </div>
+
+  <?php if (!$clientes): ?>
+    <div class="empty-state">
+      <?= icon('building') ?>
+      <p><?= $buscar !== '' ? 'Ningún cliente coincide con la búsqueda.' : 'Todavía no hay clientes.' ?></p>
+      <?php if (isAdmin()): ?><a href="clientes_importar.php" class="btn btn-primary btn-sm">Importar desde Excel o CSV</a><?php endif; ?>
+    </div>
+  <?php else: ?>
+  <div class="table-wrap">
+    <table class="table">
+      <thead>
+        <tr>
+          <th>Cliente</th>
+          <th>Contacto</th>
+          <th class="right">Proyectos</th>
+          <th class="right"><?= e($etiquetaHoras) ?></th>
+          <th>Último fichaje</th>
+          <th class="right">Acciones</th>
+        </tr>
+      </thead>
+      <tbody>
+      <?php foreach ($clientes as $c): ?>
+        <tr class="<?= $c['activo'] ? '' : 'row-muted' ?>">
+          <td>
+            <strong><?= e($c['nombre']) ?></strong>
+            <?php if (!$c['activo']): ?><span class="badge">inactivo</span><?php endif; ?>
+            <?php if ($c['nif']): ?><div class="muted small"><?= e($c['nif']) ?></div><?php endif; ?>
+          </td>
+          <td class="small">
+            <?php if ($c['email']): ?><div><a href="mailto:<?= e($c['email']) ?>"><?= e($c['email']) ?></a></div><?php endif; ?>
+            <?php if ($c['telefono']): ?><div class="muted"><?= e($c['telefono']) ?></div><?php endif; ?>
+            <?php if (!$c['email'] && !$c['telefono']): ?><span class="muted">—</span><?php endif; ?>
+          </td>
+          <td class="right"><?= (int) $c['proyectos'] ?></td>
+          <td class="right nowrap"><?= $c['segundos'] > 0 ? e(duracion($c['segundos'])) : '<span class="muted">—</span>' ?></td>
+          <td class="muted nowrap"><?= $c['ultimo'] ? fecha($c['ultimo'], 'd/m/Y') : '—' ?></td>
+          <td class="right actions">
+            <a href="fichajes.php?cliente=<?= (int) $c['id'] ?>&desde=" class="icon-btn" title="Ver fichajes"><?= icon('list') ?></a>
+            <?php if (isAdmin()): ?>
+              <a href="cliente_form.php?id=<?= (int) $c['id'] ?>" class="icon-btn" title="Editar y proyectos"><?= icon('edit') ?></a>
+            <?php endif; ?>
+          </td>
+        </tr>
+      <?php endforeach; ?>
+      </tbody>
+    </table>
+  </div>
+  <?php require __DIR__ . '/../templates/pagination.php'; ?>
+  <?php endif; ?>
+</section>
+<?php require __DIR__ . '/../templates/footer.php';

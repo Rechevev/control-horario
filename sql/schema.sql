@@ -1,12 +1,10 @@
 -- =============================================================
 --  Plantilla Base · Esquema MySQL / MariaDB
---  Ejecutar en phpMyAdmin (pestaña SQL) o por terminal:
---    mysql -u root -p < sql/schema.sql
+--  No fija el nombre de la BD: así cada proyecto usa la suya.
+--  1) Crea la BD (utf8mb4_unicode_ci) con el nombre de DB_NAME.
+--  2) Selecciónala en phpMyAdmin > Importar este archivo, o por terminal:
+--       mysql -u root -p NOMBRE_BD < sql/schema.sql
 -- =============================================================
-
-CREATE DATABASE IF NOT EXISTS plantilla_base
-  CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
-USE plantilla_base;
 
 -- -------------------------------------------------------------
 --  Usuarios y roles

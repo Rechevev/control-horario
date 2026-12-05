@@ -43,8 +43,8 @@ plantilla-base/
 
 1. Copia la carpeta `plantilla-base` a `C:\xampp\htdocs\` (o `/Applications/XAMPP/htdocs/`).
 2. Arranca **Apache** y **MySQL** en el panel de XAMPP.
-3. Abre **phpMyAdmin** → pestaña **SQL** → pega el contenido de `sql/schema.sql` → **Continuar**.
-   Por terminal: `mysql -u root -p < sql/schema.sql`
+3. En **phpMyAdmin** crea una base de datos (cotejamiento `utf8mb4_unicode_ci`) con el nombre que pondrás en `DB_NAME`, selecciónala y usa **Importar** con `sql/schema.sql`.
+   Por terminal: `mysql -u root -e "CREATE DATABASE plantilla_base CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci"` y después `mysql -u root plantilla_base < sql/schema.sql`
 4. Copia `config/config.example.php` como `config/config.php` y revísalo (por defecto: `root` sin contraseña, BD `plantilla_base`). `config.php` no se sube a git.
 5. Entra en **http://localhost/plantilla-base/**
    - Email: `admin@local.test`
@@ -93,7 +93,7 @@ Copia los tres archivos `nota*.php` y adapta:
 6. **Crear:** `usuario_id = ownerIdForWrite(intParam($_POST, 'usuario_id'))`.
 7. **Menú:** añade el enlace en `templates/header.php`.
 
-Para empezar cada proyecto: copia la carpeta, cambia `APP_NAME` y `DB_NAME` en `config.php` (y el nombre de la BD en `schema.sql`) y, si quieres, el color `--primary` en `app.css`. Cuando tengas tus tablas puedes borrar la tabla `notas`, sus tres archivos y su enlace del menú.
+Para empezar cada proyecto: copia la carpeta, cambia `APP_NAME` y `DB_NAME` en `config.php` y, si quieres, el color `--primary` en `app.css`. Cuando tengas tus tablas puedes borrar la tabla `notas`, sus tres archivos y su enlace del menú.
 
 ## 5. Antes de subirlo a un servidor
 

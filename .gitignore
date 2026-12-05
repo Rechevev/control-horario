@@ -1,0 +1,9 @@
+# Configuración local con credenciales (se versiona config/config.example.php)
+config/config.php
+
+# Sistema / editores
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/
+*.log

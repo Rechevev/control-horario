@@ -1,0 +1,5 @@
+# Si la carpeta completa está dentro de htdocs, manda todo a /public
+RewriteEngine On
+RewriteRule ^$ public/ [L]
+RewriteCond %{REQUEST_URI} !/public/
+RewriteRule ^(.*)$ public/$1 [L]

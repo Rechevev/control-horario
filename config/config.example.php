@@ -1,0 +1,34 @@
+<?php
+/**
+ * Configuración general de la aplicación.
+ * PLANTILLA: copia este archivo como config.php y ajusta los valores.
+ * config.php NO se sube a git (está en .gitignore) porque contiene credenciales.
+ */
+declare(strict_types=1);
+
+// --- Aplicación ------------------------------------------------------------
+const APP_NAME  = 'Plantilla Base';
+const APP_ENV   = 'local';            // 'local' muestra errores; 'produccion' los oculta
+const APP_TZ    = 'Europe/Madrid';
+
+// --- Base de datos (valores por defecto de XAMPP) ---------------------------
+const DB_HOST    = '127.0.0.1';
+const DB_PORT    = 3306;
+const DB_NAME    = 'plantilla_base';
+const DB_USER    = 'root';
+const DB_PASS    = '';
+
+// --- Seguridad -------------------------------------------------------------
+const SESSION_NAME        = 'plantilla_sid';
+const SESSION_IDLE_MIN    = 120;      // cierre de sesión por inactividad (minutos)
+const LOGIN_MAX_INTENTOS  = 5;        // intentos fallidos antes de bloquear
+const LOGIN_BLOQUEO_MIN   = 15;       // minutos de bloqueo
+const PASSWORD_MIN_LEN    = 8;
+
+/**
+ * Tablas con propietario (columna usuario_id).
+ * Las funciones de includes/ownership.php SOLO aceptan tablas de esta lista,
+ * así nunca se interpola en SQL un nombre de tabla que venga del usuario.
+ * Al crear una tabla nueva en un proyecto, añádela aquí.
+ */
+const OWNED_TABLES = ['notas'];

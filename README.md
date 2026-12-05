@@ -1,68 +1,72 @@
-# Plantilla Base · PHP 8 + MySQL (Fase 0)
+# Control horario · PHP 8 + MySQL
 
-Plantilla común para **Control horario** (Proyecto A) y **Finanzas** (Proyecto B).
-Trae resuelto: login, layout, gestión de usuarios, roles admin/usuario y **control de propiedad de los datos**.
+Control de tiempos por **cliente** y **proyecto** con temporizador, construido sobre la plantilla base (login, roles admin/usuario y control de propiedad de los datos).
 
-> **Regla de permisos:** todos los datos tienen propietario (`usuario_id`). Un usuario solo ve y modifica lo suyo, el admin todo, y se valida en el servidor en cada operación.
+> **Regla de permisos:** cada fichaje pertenece a un usuario (`usuario_id`). Un usuario solo ve y modifica lo suyo, el admin todo, y se valida en el servidor en cada operación. Clientes y proyectos son un catálogo **compartido**; la única cifra común es el **total de horas de un proyecto**, que suma las de todos.
 
----
+## 1. Qué hace
 
-## 1. Estructura de archivos
+| Pantalla | Para qué |
+|---|---|
+| **Temporizador** (`temporizador.php`) | Buscador de cliente que filtra al escribir (también por NIF, sin importar tildes) y muestra los recientes al entrar; proyecto opcional con su **total de horas** (todos los usuarios); coste/hora; trabajo realizado; check de facturado; reloj HH:MM:SS; botones Iniciar / Detener; lista de **temporizadores activos** y del trabajo de hoy. Autoguardado del formulario mientras corre. |
+| **Fichajes** (`fichajes.php`) | Listado con filtros (fechas, facturado, texto), totales de horas e importe, pendiente de facturar, marcar facturado uno a uno o en lote, exportar **CSV** y exportar un día a **Outlook (.ics)**. |
+| **Añadir / editar fichaje** (`fichaje_form.php`) | Para corregir horas o registrar un trabajo que no se cronometró. |
+| **Clientes** (`clientes.php`) | Catálogo con búsqueda y horas por cliente (las tuyas; el admin, las de todos). Cualquiera puede crear clientes; editar, desactivar y gestionar proyectos es del admin. |
+| **Importar clientes** (`clientes_importar.php`, admin) | Desde **Excel (.xlsx)** o **CSV**: detecta encabezados, separador y codificación, vista previa, elegir columnas y qué hacer con los duplicados (por NIF o nombre). |
+| **Inicio** | Horas de hoy, semana y mes, pendiente de facturar, clientes del mes y, para el admin, horas del equipo esta semana. |
+
+## 2. Estructura de archivos
 
 ```
-plantilla-base/
-├── .htaccess                 ← redirige todo a /public (si la carpeta entera está en htdocs)
-├── config/
-│   ├── config.example.php    ← plantilla versionada en git
-│   └── config.php            ← tu copia local con credenciales (en .gitignore)
-├── includes/                 ← lógica común (no accesible por web)
-│   ├── bootstrap.php         ← se incluye al principio de cada página
-│   ├── db.php                ← conexión PDO + query()
-│   ├── csrf.php              ← csrfField(), verifyCsrf()
-│   ├── auth.php              ← login, currentUser(), requireLogin(), requireAdmin()
-│   ├── ownership.php         ← ownerScope(), requireOwned(), writeGuard(), ownerSelector()…
-│   └── helpers.php           ← e(), flash(), abort(), icon(), fecha()…
-├── templates/
-│   ├── header.php / footer.php   ← layout con menú lateral y barra superior
-│   ├── error.php                 ← páginas 403 / 404 / 419
-│   └── pagination.php
-├── public/                   ← RAÍZ WEB
-│   ├── index.php             ← panel de inicio
-│   ├── login.php / logout.php
-│   ├── perfil.php            ← datos propios y cambio de contraseña
-│   ├── usuarios.php, usuario_form.php, usuario_borrar.php   ← solo admin
-│   ├── notas.php, nota_form.php, nota_borrar.php            ← MÓDULO DE EJEMPLO
-│   └── assets/css/app.css, assets/js/app.js
-├── scripts/
-│   └── crear_admin.php       ← crear/restablecer un admin desde terminal
-└── sql/
-    └── schema.sql            ← crea la BD, usuarios, notas y el admin inicial
+control-horario/
+├── config/config.example.php   ← cópialo como config.php (no se sube a git)
+├── includes/
+│   ├── bootstrap.php, db.php, csrf.php, auth.php, ownership.php, helpers.php   ← plantilla
+│   ├── horario.php             ← funciones del control horario (duraciones, catálogo, totales, filtros)
+│   └── importar.php            ← lectura de CSV y XLSX sin librerías
+├── public/                     ← RAÍZ WEB
+│   ├── index.php               ← panel
+│   ├── temporizador.php        ← pantalla principal
+│   ├── fichaje_accion.php      ← iniciar / guardar / detener / continuar / facturado (POST)
+│   ├── fichajes.php, fichaje_form.php, fichaje_borrar.php
+│   ├── exportar_ics.php, exportar_csv.php
+│   ├── clientes.php, cliente_form.php, proyecto_form.php, clientes_importar.php
+│   ├── api.php                 ← JSON del buscador (clientes, proyectos) y ping de sesión
+│   └── login.php, logout.php, perfil.php, usuarios.php…   ← plantilla
+├── sql/
+│   ├── schema.sql                        ← instalación nueva completa
+│   └── migracion_001_control_horario.sql ← para una BD que ya tiene la plantilla
+└── scripts/crear_admin.php
 ```
 
-## 2. Puesta en marcha en local (XAMPP)
+## 3. Puesta en marcha (XAMPP en macOS)
 
-1. Copia la carpeta `plantilla-base` a `C:\xampp\htdocs\` (o `/Applications/XAMPP/htdocs/`).
-2. Arranca **Apache** y **MySQL** en el panel de XAMPP.
-3. En **phpMyAdmin** crea una base de datos (cotejamiento `utf8mb4_unicode_ci`) con el nombre que pondrás en `DB_NAME`, selecciónala y usa **Importar** con `sql/schema.sql`.
-   Por terminal: `mysql -u root -e "CREATE DATABASE plantilla_base CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci"` y después `mysql -u root plantilla_base < sql/schema.sql`
-4. Copia `config/config.example.php` como `config/config.php` y revísalo (por defecto: `root` sin contraseña, BD `plantilla_base`). `config.php` no se sube a git.
-5. Entra en **http://localhost/plantilla-base/**
-   - Email: `admin@local.test`
-   - Contraseña: `Admin1234!` (te obligará a cambiarla al entrar).
-
-**Alternativa sin Apache** (servidor integrado de PHP, por terminal):
+**BD que ya tiene la plantilla** (tu caso, `control_horario`):
 ```bash
-cd plantilla-base/public
-php -S localhost:8000
+cd /Applications/XAMPP/xamppfiles/htdocs/control-horario
+git pull
+/Applications/XAMPP/xamppfiles/bin/mysql -u root control_horario < sql/migracion_001_control_horario.sql
 ```
-y abre http://localhost:8000
+(o en phpMyAdmin: BD `control_horario` > Importar > `sql/migracion_001_control_horario.sql`). La migración solo crea tablas nuevas y se puede ejecutar dos veces sin problema. La tabla `notas` del ejemplo no se toca; puedes borrarla cuando quieras.
 
-**Crear otro admin por terminal** (útil si te quedas sin acceso):
-```bash
-php scripts/crear_admin.php "Rubén" ruben@ejemplo.com
+**En `config/config.php`** (tu copia local) cambia:
+```php
+const APP_NAME     = 'Control horario';
+const OWNED_TABLES = ['fichajes'];   // imprescindible: sin esto los fichajes dan error
 ```
 
-## 3. Cómo funciona el control de propiedad
+**Instalación nueva:** crea la BD (`utf8mb4_unicode_ci`), importa `sql/schema.sql`, copia `config.example.php` como `config.php` y entra con `admin@local.test` / `Admin1234!`.
+
+Abre **http://localhost/control-horario/**. Alternativa sin Apache: `cd public && php -S localhost:8000`.
+
+### Exportar el día a Outlook
+Botón **Outlook** en el temporizador (día de hoy) o en Fichajes (eliges el día). Descarga `trabajo_AAAA-MM-DD.ics` con un evento por fichaje terminado (título «Cliente · Proyecto», descripción con el trabajo, duración e importe).
+- **Outlook clásico (Mac/Windows):** doble clic en el .ics, o Archivo > Importar.
+- **Nuevo Outlook / Outlook web:** Calendario > Agregar calendario > Cargar desde archivo, y eliges tu calendario.
+
+Cada fichaje lleva un identificador fijo (UID): si vuelves a importar el mismo día, Outlook puede actualizar los eventos en vez de duplicarlos (depende de la versión), así que lo ideal es exportar al terminar la jornada.
+
+## 4. Cómo funciona el control de propiedad
 
 | Situación | Qué hace la plantilla |
 |---|---|
@@ -75,9 +79,9 @@ php scripts/crear_admin.php "Rubén" ruben@ejemplo.com
 
 Otras medidas incluidas: `password_hash`/`password_verify` con rehash automático, `session_regenerate_id` al entrar, cookies `HttpOnly` + `SameSite`, caducidad por inactividad, bloqueo de 15 min tras 5 intentos fallidos, logout solo por POST, escape de toda salida con `e()`, consultas preparadas reales (`EMULATE_PREPARES = false`), el usuario se relee de la BD en cada petición (si lo desactivas, queda fuera al instante) y no se puede dejar la app sin un admin activo.
 
-## 4. Añadir un módulo nuevo (receta)
+## 5. Añadir un módulo nuevo (receta)
 
-Copia los tres archivos `nota*.php` y adapta:
+Usa como modelo `fichajes.php`, `fichaje_form.php` y `fichaje_borrar.php` y adapta:
 
 1. **SQL:** crea la tabla con `usuario_id INT UNSIGNED NOT NULL`, índice y FK a `usuarios(id)`.
 2. **config.php:** añade la tabla a `OWNED_TABLES`.
@@ -93,9 +97,9 @@ Copia los tres archivos `nota*.php` y adapta:
 6. **Crear:** `usuario_id = ownerIdForWrite(intParam($_POST, 'usuario_id'))`.
 7. **Menú:** añade el enlace en `templates/header.php`.
 
-Para empezar cada proyecto: copia la carpeta, cambia `APP_NAME` y `DB_NAME` en `config.php` y, si quieres, el color `--primary` en `app.css`. Cuando tengas tus tablas puedes borrar la tabla `notas`, sus tres archivos y su enlace del menú.
 
-## 5. Antes de subirlo a un servidor
+
+## 6. Antes de subirlo a un servidor
 
 - `APP_ENV = 'produccion'` en `config.php`.
 - Usuario de MySQL propio con contraseña (no `root`).

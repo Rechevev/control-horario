@@ -26,11 +26,14 @@ $__selector = empty($sinSelector);
     <nav class="nav">
       <span class="nav-section">General</span>
       <a href="index.php" class="<?= navActive('index.php') ?>"><?= icon('home') ?>Inicio</a>
-      <a href="notas.php" class="<?= navActive('notas.php', 'nota_form.php') ?>"><?= icon('note') ?>Notas <small class="tag">ejemplo</small></a>
-      <?php /* Aquí añadirá cada proyecto sus módulos: Fichajes, Cuentas, Movimientos… */ ?>
+      <a href="temporizador.php" class="<?= navActive('temporizador.php') ?>"><?= icon('clock') ?>Temporizador
+        <?php if (($__activos = count(temporizadoresActivos((int) $__u['id']))) > 0): ?><small class="tag tag-live" title="Temporizadores en marcha"><?= $__activos ?></small><?php endif; ?></a>
+      <a href="fichajes.php" class="<?= navActive('fichajes.php', 'fichaje_form.php') ?>"><?= icon('list') ?>Fichajes</a>
+      <a href="clientes.php" class="<?= navActive('clientes.php', 'cliente_form.php', 'proyecto_form.php') ?>"><?= icon('building') ?>Clientes</a>
 
       <?php if (isAdmin()): ?>
         <span class="nav-section">Administración</span>
+        <a href="clientes_importar.php" class="<?= navActive('clientes_importar.php') ?>"><?= icon('upload') ?>Importar clientes</a>
         <a href="usuarios.php" class="<?= navActive('usuarios.php', 'usuario_form.php') ?>"><?= icon('users') ?>Usuarios</a>
       <?php endif; ?>
     </nav>

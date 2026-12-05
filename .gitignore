@@ -7,3 +7,6 @@ Thumbs.db
 .idea/
 .vscode/
 *.log
+
+# Cookies de pruebas con curl
+*.jar

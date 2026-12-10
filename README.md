@@ -59,6 +59,9 @@ const OWNED_TABLES = ['fichajes'];   // imprescindible: sin esto los fichajes da
 
 Abre **http://localhost/control-horario/**. Alternativa sin Apache: `cd public && php -S localhost:8000`.
 
+### Tarificación por bloques
+Los importes se calculan con las **horas facturables** de cada fichaje: mínimo 30 min y después bloques de 30 min con 5 min de cortesía (hasta 35 min = 0,5 h; de 35 a 65 min = 1 h; de 65 a 95 min = 1,5 h…). El listado muestra la duración real y la facturable, y el CSV incluye las dos. El total de horas del proyecto sigue siendo tiempo real. Se ajusta en `config.php` con `TARIFA_MINIMO_MIN`, `TARIFA_BLOQUE_MIN` y `TARIFA_CORTESIA_MIN`.
+
 ### Exportar el día a Outlook
 Botón **Outlook** en el temporizador (día de hoy) o en Fichajes (eliges el día). Descarga `trabajo_AAAA-MM-DD.ics` con un evento por fichaje terminado (título «Cliente · Proyecto», descripción con el trabajo, duración e importe).
 - **Outlook clásico (Mac/Windows):** doble clic en el .ics, o Archivo > Importar.

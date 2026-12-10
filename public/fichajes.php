@@ -8,13 +8,15 @@ requireLogin();
 
 [$where, $params, $flt] = filtrosFichajes();
 $seg = sqlSegundos('f');
+$fac = sqlFacturable($seg);
 
 $tot = query(
     "SELECT COUNT(*) AS n,
             COALESCE(SUM($seg), 0) AS segundos,
-            COALESCE(SUM($seg / 3600 * f.coste_hora), 0) AS importe,
-            COALESCE(SUM(IF(f.facturado = 0, $seg, 0)), 0) AS seg_pend,
-            COALESCE(SUM(IF(f.facturado = 0, $seg / 3600 * f.coste_hora, 0)), 0) AS imp_pend
+            COALESCE(SUM($fac), 0) AS seg_fact,
+            COALESCE(SUM($fac / 3600 * f.coste_hora), 0) AS importe,
+            COALESCE(SUM(IF(f.facturado = 0, $fac, 0)), 0) AS seg_pend,
+            COALESCE(SUM(IF(f.facturado = 0, $fac / 3600 * f.coste_hora, 0)), 0) AS imp_pend
      " . SQL_FICHAJES_FROM . " WHERE $where",
     $params
 )->fetch();
@@ -46,7 +48,7 @@ require __DIR__ . '/../templates/header.php';
 <section class="stats">
   <div class="stat">
     <span class="stat-icon"><?= icon('clock') ?></span>
-    <span class="stat-body"><small>Horas en el periodo</small><strong><?= e(duracion($tot['segundos'])) ?></strong></span>
+    <span class="stat-body"><small>Horas en el periodo</small><strong><?= e(duracion($tot['segundos'])) ?></strong><small>Facturables: <?= e(horasDecimal($tot['seg_fact'])) ?> h</small></span>
   </div>
   <div class="stat">
     <span class="stat-icon ok"><?= icon('euro') ?></span>
@@ -121,6 +123,7 @@ require __DIR__ . '/../templates/header.php';
           <th>Cliente / proyecto</th>
           <?php if ($verPropietario): ?><th>Usuario</th><?php endif; ?>
           <th class="right">Duración</th>
+          <th class="right" title="Mínimo <?= TARIFA_MINIMO_MIN ?> min, bloques de <?= TARIFA_BLOQUE_MIN ?> min y <?= TARIFA_CORTESIA_MIN ?> min de cortesía">Facturable</th>
           <th class="right">Importe</th>
           <th>Facturado</th>
           <th class="right">Acciones</th>
@@ -142,7 +145,8 @@ require __DIR__ . '/../templates/header.php';
             <td><span class="cell-user"><span class="avatar sm"><?= e(iniciales($r['propietario'])) ?></span><?= e($r['propietario']) ?></span></td>
           <?php endif; ?>
           <td class="right nowrap"><?= e(duracion($r['segundos'])) ?></td>
-          <td class="right nowrap"><?= $r['coste_hora'] !== null ? e(dinero($r['segundos'] / 3600 * $r['coste_hora'])) : '<span class="muted">—</span>' ?></td>
+          <td class="right nowrap"><strong><?= e(horasDecimal(segundosFacturables($r['segundos']))) ?> h</strong></td>
+          <td class="right nowrap"><?= ($imp = importeFichaje($r['segundos'], $r['coste_hora'])) !== null ? e(dinero($imp)) : '<span class="muted">—</span>' ?></td>
           <td>
             <form method="post" action="fichaje_accion.php">
               <?= csrfField() ?>

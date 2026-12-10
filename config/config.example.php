@@ -10,6 +10,10 @@ declare(strict_types=1);
 const APP_NAME  = 'Control horario';
 const APP_ENV   = 'local';            // 'local' muestra errores; 'produccion' los oculta
 const APP_TZ    = 'Europe/Madrid';
+// Tarificación: mínimo, bloques y minutos de cortesía (35 min => 0,5 h; 36-65 => 1 h; 66-95 => 1,5 h…)
+const TARIFA_MINIMO_MIN   = 30;
+const TARIFA_BLOQUE_MIN   = 30;
+const TARIFA_CORTESIA_MIN = 5;
 const ICS_RECORDATORIO_HORA = '09:00';  // hora del aviso "Pendiente de facturar" en el .ics (día laborable siguiente)
 
 // --- Base de datos (valores por defecto de XAMPP) ---------------------------

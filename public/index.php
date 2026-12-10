@@ -3,6 +3,7 @@ require __DIR__ . '/../includes/bootstrap.php';
 $usuario = requireLogin();
 
 $seg = sqlSegundos('f');
+$fac = sqlFacturable($seg);
 [$where, $params] = ownerScope('f');
 
 $lunes = date('Y-m-d', strtotime('monday this week'));
@@ -11,7 +12,7 @@ $res = query(
     "SELECT COALESCE(SUM(IF(f.inicio >= :hoy, $seg, 0)), 0) AS hoy,
             COALESCE(SUM(IF(f.inicio >= :lunes, $seg, 0)), 0) AS semana,
             COALESCE(SUM(IF(f.inicio >= :mes, $seg, 0)), 0) AS mes,
-            COALESCE(SUM(IF(f.facturado = 0, $seg / 3600 * f.coste_hora, 0)), 0) AS pendiente
+            COALESCE(SUM(IF(f.facturado = 0, $fac / 3600 * f.coste_hora, 0)), 0) AS pendiente
        FROM fichajes f WHERE $where",
     $params + [':hoy' => $hoy, ':lunes' => $lunes, ':mes' => date('Y-m-01')]
 )->fetch();

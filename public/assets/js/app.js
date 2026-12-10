@@ -72,7 +72,12 @@ document.addEventListener('DOMContentLoaded', () => {
     if (!box || !input) return;
     const coste = parseNum(input.value);
     box.hidden = coste === null;
-    if (coste !== null) box.querySelector('[data-importe-valor]').textContent = euros(seconds / 3600 * coste);
+    if (coste === null) return;
+    // Misma regla que el servidor: mínimo, bloques y minutos de cortesía
+    const [bloque, minimo, cortesia] = (box.dataset.tarifa || '30,30,5').split(',').map(Number);
+    const fact = seconds <= 0 ? 0 : Math.max(minimo * 60, Math.ceil(Math.max(0, seconds - cortesia * 60) / (bloque * 60)) * bloque * 60);
+    const h = (fact / 3600).toLocaleString('es-ES', { maximumFractionDigits: 2 });
+    box.querySelector('[data-importe-valor]').textContent = `${h} h · ${euros(fact / 3600 * coste)}`;
   }
 
   // --------------------------------------------------------------- Combobox

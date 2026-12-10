@@ -125,7 +125,7 @@ require __DIR__ . '/../templates/header.php';
             <input id="coste_hora" name="coste_hora" value="<?= e($form['coste_hora']) ?>" inputmode="decimal" placeholder="0,00">
             <span>€/h</span>
           </div>
-          <small class="hint" data-importe <?= $enMarcha && $form['coste_hora'] !== '' ? '' : 'hidden' ?>>Importe hasta ahora: <strong data-importe-valor>—</strong></small>
+          <small class="hint" data-importe data-tarifa="<?= TARIFA_BLOQUE_MIN ?>,<?= TARIFA_MINIMO_MIN ?>,<?= TARIFA_CORTESIA_MIN ?>" <?= $enMarcha && $form['coste_hora'] !== '' ? '' : 'hidden' ?>>A facturar hasta ahora: <strong data-importe-valor>—</strong></small>
         </div>
         <div class="field field-switch">
           <label class="switch">

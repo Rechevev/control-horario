@@ -96,8 +96,8 @@ foreach ($filas as $r) {
     $seg = strtotime($r['fin']) - strtotime($r['inicio']);
     $titulo = etiquetaFichaje($r) . ($conUsuario ? ' (' . $r['usuario'] . ')' : '');
     $desc = trim(($r['descripcion'] ?? '') . "\n\n"
-        . 'Duración: ' . duracion($seg) . ' (' . horasDecimal($seg) . ' h)'
-        . ($r['coste_hora'] !== null ? "\nImporte: " . dinero($seg / 3600 * $r['coste_hora']) : '')
+        . 'Duración: ' . duracion($seg) . ' · facturable: ' . horasDecimal(segundosFacturables($seg)) . ' h'
+        . ($r['coste_hora'] !== null ? "\nImporte: " . dinero(importeFichaje($seg, $r['coste_hora'])) : '')
         . "\nFacturado: " . ($r['facturado'] ? 'sí' : 'no'));
     array_push(
         $lineas,
@@ -120,8 +120,8 @@ foreach ($filas as $r) {
         $ini = inicioRecordatorio($dia);
         $fin = date('Y-m-d H:i:s', strtotime("$ini +15 minutes"));
         $descRec = 'Pendiente de facturar el trabajo del ' . fecha($r['inicio'], 'd/m/Y H:i') . '–' . fecha($r['fin'], 'H:i') . ":\n"
-            . etiquetaFichaje($r) . ' · ' . duracion($seg)
-            . ($r['coste_hora'] !== null ? ' · ' . dinero($seg / 3600 * $r['coste_hora']) : '')
+            . etiquetaFichaje($r) . ' · ' . duracion($seg) . ' (facturable ' . horasDecimal(segundosFacturables($seg)) . ' h)'
+            . ($r['coste_hora'] !== null ? ' · ' . dinero(importeFichaje($seg, $r['coste_hora'])) : '')
             . ($r['descripcion'] ? "\n\n" . $r['descripcion'] : '')
             . "\n\nMarcar como facturado: " . urlApp('fichaje_form.php?id=' . (int) $r['id']);
         array_push(

@@ -34,6 +34,41 @@ function sqlSegundos(string $alias = 'f'): string
     return "TIMESTAMPDIFF(SECOND, $alias.inicio, COALESCE($alias.fin, " . db()->quote(ahora()) . '))';
 }
 
+// --- Tarificación ---------------------------------------------------------------
+// Se factura en bloques (por defecto 30 min), con un mínimo y unos minutos de cortesía:
+//   hasta 35 min => 0,5 h · de 35 a 65 min => 1 h · de 65 a 95 min => 1,5 h…
+// Se pueden cambiar definiendo estas constantes en config.php.
+defined('TARIFA_BLOQUE_MIN')   || define('TARIFA_BLOQUE_MIN', 30);
+defined('TARIFA_MINIMO_MIN')   || define('TARIFA_MINIMO_MIN', 30);
+defined('TARIFA_CORTESIA_MIN') || define('TARIFA_CORTESIA_MIN', 5);
+
+/** Segundos reales => segundos facturables según la regla de bloques. */
+function segundosFacturables(int|float|null $seg): int
+{
+    $seg = (int) $seg;
+    if ($seg <= 0) {
+        return 0;
+    }
+    $bloque = TARIFA_BLOQUE_MIN * 60;
+    $bloques = (int) ceil(max(0, $seg - TARIFA_CORTESIA_MIN * 60) / $bloque);
+    return max(TARIFA_MINIMO_MIN * 60, $bloques * $bloque);
+}
+
+/** Misma regla en SQL, para totales (recibe la expresión de segundos reales). */
+function sqlFacturable(string $segExpr): string
+{
+    $b = TARIFA_BLOQUE_MIN * 60;
+    $c = TARIFA_CORTESIA_MIN * 60;
+    $m = TARIFA_MINIMO_MIN * 60;
+    return "IF(($segExpr) <= 0, 0, GREATEST($m, CEIL(GREATEST(0, ($segExpr) - $c) / $b) * $b))";
+}
+
+/** Importe de un fichaje: horas facturables × coste/hora (null si no tiene tarifa). */
+function importeFichaje(int|float|null $seg, int|float|string|null $costeHora): ?float
+{
+    return ($costeHora === null || $costeHora === '') ? null : segundosFacturables($seg) / 3600 * (float) $costeHora;
+}
+
 /** 3725 => "01:02:05" */
 function hms(int $seg): string
 {

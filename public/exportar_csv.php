@@ -24,13 +24,13 @@ header('Cache-Control: no-store');
 $out = fopen('php://output', 'w');
 fwrite($out, "\xEF\xBB\xBF");   // BOM para que Excel detecte UTF-8
 $fila = fn (array $c) => fputcsv($out, $c, ';', '"', '');
-$fila(['ID', 'Usuario', 'Cliente', 'NIF', 'Proyecto', 'Fecha', 'Inicio', 'Fin', 'Horas', 'Duración', 'Coste/hora', 'Importe', 'Facturado', 'Fecha factura', 'Trabajo realizado']);
+$fila(['ID', 'Usuario', 'Cliente', 'NIF', 'Proyecto', 'Fecha', 'Inicio', 'Fin', 'Horas reales', 'Duración', 'Horas facturables', 'Coste/hora', 'Importe', 'Facturado', 'Fecha factura', 'Trabajo realizado']);
 while ($r = $st->fetch()) {
-    $importe = $r['coste_hora'] !== null ? $r['segundos'] / 3600 * $r['coste_hora'] : null;
+    $importe = importeFichaje($r['segundos'], $r['coste_hora']);
     $fila([
         $r['id'], $r['usuario'], $r['cliente'], $r['nif'], $r['proyecto'],
         fecha($r['inicio'], 'd/m/Y'), fecha($r['inicio'], 'H:i'), $r['fin'] ? fecha($r['fin'], 'H:i') : 'en marcha',
-        horasDecimal($r['segundos']), hms((int) $r['segundos']),
+        horasDecimal($r['segundos']), hms((int) $r['segundos']), horasDecimal(segundosFacturables($r['segundos'])),
         $r['coste_hora'] !== null ? number_format((float) $r['coste_hora'], 2, ',', '') : '',
         $importe !== null ? number_format($importe, 2, ',', '') : '',
         $r['facturado'] ? 'Sí' : 'No', $r['facturado_en'] ? fecha($r['facturado_en'], 'd/m/Y') : '',

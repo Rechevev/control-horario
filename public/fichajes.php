@@ -86,7 +86,7 @@ require __DIR__ . '/../templates/header.php';
   <div class="card-head">
     <h3><?= $total ?> fichaje<?= $total === 1 ? '' : 's' ?></h3>
     <div class="btn-row">
-      <form method="get" action="exportar_ics.php" class="ics-form" title="Descarga un .ics con el trabajo de ese día para importarlo en Outlook">
+      <form method="get" action="exportar_ics.php" class="ics-form" title="Descarga un .ics con el trabajo de ese día para Outlook (con recordatorio para lo pendiente de facturar)">
         <input type="date" name="fecha" value="<?= e($flt['hasta'] ?? date('Y-m-d')) ?>" aria-label="Día a exportar">
         <button class="btn btn-sm"><?= icon('calendar') ?> Outlook</button>
       </form>

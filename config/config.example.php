@@ -10,6 +10,7 @@ declare(strict_types=1);
 const APP_NAME  = 'Control horario';
 const APP_ENV   = 'local';            // 'local' muestra errores; 'produccion' los oculta
 const APP_TZ    = 'Europe/Madrid';
+const ICS_RECORDATORIO_HORA = '09:00';  // hora del aviso "Pendiente de facturar" en el .ics (día laborable siguiente)
 
 // --- Base de datos (valores por defecto de XAMPP) ---------------------------
 const DB_HOST    = '127.0.0.1';

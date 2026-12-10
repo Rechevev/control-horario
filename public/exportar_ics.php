@@ -4,6 +4,12 @@
  *   exportar_ics.php?fecha=2026-12-05
  * Un evento por fichaje terminado. El UID es fijo por fichaje, así que al volver a
  * importar el mismo día Outlook puede actualizar los eventos en lugar de duplicarlos.
+ *
+ * Fichajes SIN facturar: además se crea un evento-recordatorio "Pendiente de facturar"
+ * el siguiente día laborable a la hora ICS_RECORDATORIO_HORA, con aviso (VALARM).
+ * Outlook ignora las tareas (VTODO) al importar un .ics y solo acepta avisos relativos
+ * al inicio de un evento, por eso el recordatorio es un evento corto con aviso al empezar.
+ *   exportar_ics.php?fecha=2026-12-05&recordatorios=0   => sin recordatorios
  */
 require __DIR__ . '/../includes/bootstrap.php';
 requireLogin();
@@ -22,6 +28,31 @@ $filas = query(
 )->fetchAll();
 
 $conUsuario = isAdmin() && viewingUserId() === null;   // admin viendo a todos: se indica quién
+$conRecordatorios = ($_GET['recordatorios'] ?? '1') !== '0';
+
+// Hora del recordatorio de facturación (se puede definir en config.php)
+if (!defined('ICS_RECORDATORIO_HORA')) {
+    define('ICS_RECORDATORIO_HORA', '09:00');
+}
+
+/** Siguiente día laborable (lun-vie) posterior al día exportado y a hoy, a la hora indicada. */
+function inicioRecordatorio(string $dia): string
+{
+    $base = max($dia, date('Y-m-d'));
+    $d = new DateTime($base . ' ' . ICS_RECORDATORIO_HORA);
+    do {
+        $d->modify('+1 day');
+    } while ((int) $d->format('N') >= 6);
+    return $d->format('Y-m-d H:i:s');
+}
+
+/** URL absoluta a una página de la app (para enlazar el fichaje desde Outlook). */
+function urlApp(string $pagina): string
+{
+    $https = !empty($_SERVER['HTTPS']) && $_SERVER['HTTPS'] !== 'off';
+    $dir = rtrim(str_replace('\\', '/', dirname($_SERVER['SCRIPT_NAME'] ?? '/')), '/');
+    return ($https ? 'https' : 'http') . '://' . ($_SERVER['HTTP_HOST'] ?? 'localhost') . $dir . '/' . $pagina;
+}
 
 /** Escapa texto según RFC 5545 (\ ; , y saltos de línea). */
 function icsTexto(string $s): string
@@ -83,6 +114,36 @@ foreach ($filas as $r) {
         'TRANSP:OPAQUE',
         'END:VEVENT'
     );
+
+    // Recordatorio de facturación para los fichajes pendientes
+    if ($conRecordatorios && !$r['facturado']) {
+        $ini = inicioRecordatorio($dia);
+        $fin = date('Y-m-d H:i:s', strtotime("$ini +15 minutes"));
+        $descRec = 'Pendiente de facturar el trabajo del ' . fecha($r['inicio'], 'd/m/Y H:i') . '–' . fecha($r['fin'], 'H:i') . ":\n"
+            . etiquetaFichaje($r) . ' · ' . duracion($seg)
+            . ($r['coste_hora'] !== null ? ' · ' . dinero($seg / 3600 * $r['coste_hora']) : '')
+            . ($r['descripcion'] ? "\n\n" . $r['descripcion'] : '')
+            . "\n\nMarcar como facturado: " . urlApp('fichaje_form.php?id=' . (int) $r['id']);
+        array_push(
+            $lineas,
+            'BEGIN:VEVENT',
+            'UID:fichaje-' . (int) $r['id'] . '-facturar@' . $host,
+            'DTSTAMP:' . icsFecha(ahora()),
+            'SEQUENCE:' . max(0, strtotime($r['actualizado_en']) - strtotime('2026-01-01')),
+            'DTSTART:' . icsFecha($ini),
+            'DTEND:' . icsFecha($fin),
+            'SUMMARY:' . icsTexto('💶 Pendiente de facturar: ' . $titulo),
+            'DESCRIPTION:' . icsTexto($descRec),
+            'CATEGORIES:' . icsTexto('Pendiente de facturar'),
+            'TRANSP:TRANSPARENT',              // no ocupa la agenda como "ocupado"
+            'BEGIN:VALARM',
+            'ACTION:DISPLAY',
+            'DESCRIPTION:' . icsTexto('Pendiente de facturar: ' . $titulo),
+            'TRIGGER:-PT0M',                   // aviso al empezar el recordatorio
+            'END:VALARM',
+            'END:VEVENT'
+        );
+    }
 }
 $lineas[] = 'END:VCALENDAR';
 

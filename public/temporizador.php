@@ -187,7 +187,7 @@ require __DIR__ . '/../templates/header.php';
     <section class="card">
       <div class="card-head">
         <h3>Hoy <span class="muted">· <?= e(duracion($totalHoy)) ?></span></h3>
-        <a href="exportar_ics.php?fecha=<?= e($hoy) ?>" class="btn btn-sm" title="Descargar el trabajo de hoy para importarlo en Outlook"><?= icon('calendar') ?> Outlook</a>
+        <a href="exportar_ics.php?fecha=<?= e($hoy) ?>" class="btn btn-sm" title="Descargar el trabajo de hoy para Outlook (con recordatorio para lo pendiente de facturar)"><?= icon('calendar') ?> Outlook</a>
       </div>
       <?php if (!$deHoy): ?>
         <p class="muted small">Todavía no has fichado nada hoy.</p>

@@ -35,14 +35,27 @@ if (!defined('ICS_RECORDATORIO_HORA')) {
     define('ICS_RECORDATORIO_HORA', '09:00');
 }
 
-/** Siguiente día laborable (lun-vie) posterior al día exportado y a hoy, a la hora indicada. */
+/**
+ * Momento del recordatorio: el siguiente día laborable (lun-vie) DESPUÉS del día exportado,
+ * a la hora ICS_RECORDATORIO_HORA. Si ese momento ya ha pasado (se exporta un día antiguo),
+ * el siguiente día laborable a esa hora que aún no haya pasado (hoy incluido).
+ */
 function inicioRecordatorio(string $dia): string
 {
-    $base = max($dia, date('Y-m-d'));
-    $d = new DateTime($base . ' ' . ICS_RECORDATORIO_HORA);
-    do {
-        $d->modify('+1 day');
-    } while ((int) $d->format('N') >= 6);
+    $siguienteLaborable = function (DateTime $d): DateTime {
+        do {
+            $d->modify('+1 day');
+        } while ((int) $d->format('N') >= 6);
+        return $d;
+    };
+    $d = $siguienteLaborable(new DateTime($dia . ' ' . ICS_RECORDATORIO_HORA));
+    $ahora = new DateTime();
+    if ($d <= $ahora) {
+        $d = new DateTime(date('Y-m-d') . ' ' . ICS_RECORDATORIO_HORA);
+        if ($d <= $ahora || (int) $d->format('N') >= 6) {
+            $d = $siguienteLaborable($d);
+        }
+    }
     return $d->format('Y-m-d H:i:s');
 }
 

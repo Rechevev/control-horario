@@ -1,0 +1,164 @@
+<?php
+/**
+ * Alta de cliente (cualquier usuario) y edición + proyectos (solo admin).
+ */
+require __DIR__ . '/../includes/bootstrap.php';
+requireLogin();
+
+$editar = isset($_GET['id']);
+if ($editar) {
+    requireAdmin();
+    $c = cliente((int) (intParam($_GET, 'id') ?? 0)) ?? abort(404, 'El cliente no existe.');
+} else {
+    $c = ['nombre' => '', 'nif' => '', 'email' => '', 'telefono' => '', 'notas' => '', 'activo' => 1];
+}
+$errores = [];
+
+if (isPost() && input('accion') === 'borrar' && $editar) {
+    $usos = (int) query('SELECT COUNT(*) FROM fichajes WHERE cliente_id = :c', [':c' => $c['id']])->fetchColumn();
+    if ($usos > 0) {
+        flash('warning', "No se puede eliminar: tiene $usos fichajes. Desactívalo para que no aparezca en el buscador.");
+        redirect('cliente_form.php?id=' . (int) $c['id']);
+    }
+    query('DELETE FROM proyectos WHERE cliente_id = :c', [':c' => $c['id']]);
+    query('DELETE FROM clientes WHERE id = :c', [':c' => $c['id']]);
+    flash('success', 'Cliente eliminado.');
+    redirect('clientes.php');
+}
+
+if (isPost() && input('accion') !== 'borrar') {
+    foreach (['nombre', 'nif', 'email', 'telefono', 'notas'] as $k) {
+        $c[$k] = input($k);
+    }
+    $c['nombre'] = preg_replace('/\s+/u', ' ', $c['nombre']);
+    $c['nif'] = mb_strtoupper(str_replace([' ', '-', '.'], '', $c['nif']));
+    if (isAdmin()) {
+        $c['activo'] = isset($_POST['activo']) ? 1 : 0;
+    }
+
+    if ($c['nombre'] === '' || mb_strlen($c['nombre']) > 190) {
+        $errores['nombre'] = 'Indica el nombre (máx. 190 caracteres).';
+    } else {
+        $dup = query('SELECT id FROM clientes WHERE nombre = :n AND id <> :id', [':n' => $c['nombre'], ':id' => $c['id'] ?? 0])->fetchColumn();
+        if ($dup) {
+            $errores['nombre'] = 'Ya existe un cliente con ese nombre.';
+        }
+    }
+    if ($c['email'] !== '' && !filter_var($c['email'], FILTER_VALIDATE_EMAIL)) {
+        $errores['email'] = 'El email no es válido.';
+    }
+    if (mb_strlen($c['nif']) > 20 || mb_strlen($c['telefono']) > 40) {
+        $errores['nif'] = 'NIF o teléfono demasiado largos.';
+    }
+
+    if (!$errores) {
+        $datos = [':n' => $c['nombre'], ':nif' => $c['nif'] ?: null, ':e' => $c['email'] ?: null,
+                  ':t' => $c['telefono'] ?: null, ':no' => $c['notas'] ?: null, ':a' => (int) $c['activo']];
+        if ($editar) {
+            query('UPDATE clientes SET nombre = :n, nif = :nif, email = :e, telefono = :t, notas = :no, activo = :a WHERE id = :id',
+                $datos + [':id' => $c['id']]);
+            flash('success', 'Cliente actualizado.');
+            redirect('cliente_form.php?id=' . (int) $c['id']);
+        }
+        query('INSERT INTO clientes (nombre, nif, email, telefono, notas, activo, creado_por) VALUES (:n, :nif, :e, :t, :no, :a, :u)',
+            $datos + [':u' => currentUserId()]);
+        flash('success', 'Cliente creado.');
+        redirect(isAdmin() ? 'cliente_form.php?id=' . (int) db()->lastInsertId() : 'clientes.php');
+    }
+}
+
+$proyectos = $editar ? query(
+    'SELECT p.*, COALESCE(SUM(TIMESTAMPDIFF(SECOND, f.inicio, f.fin)), 0) AS segundos, COUNT(DISTINCT f.usuario_id) AS usuarios
+       FROM proyectos p
+  LEFT JOIN fichajes f ON f.proyecto_id = p.id AND f.fin IS NOT NULL
+      WHERE p.cliente_id = :c
+      GROUP BY p.id
+      ORDER BY p.activo DESC, p.nombre',
+    [':c' => $c['id']]
+)->fetchAll() : [];
+
+$sinSelector = true;
+$pageTitle = $editar ? $c['nombre'] : 'Nuevo cliente';
+require __DIR__ . '/../templates/header.php';
+?>
+<div class="<?= $editar ? 'grid-2 grid-wide' : '' ?>">
+<section class="card <?= $editar ? '' : 'narrow' ?>">
+  <div class="card-head"><h3>Datos del cliente</h3></div>
+  <form method="post" class="form">
+    <?= csrfField() ?>
+    <div class="field">
+      <label for="nombre">Nombre o razón social</label>
+      <input id="nombre" name="nombre" value="<?= e($c['nombre']) ?>" maxlength="190" required <?= $editar ? '' : 'autofocus' ?>>
+      <?php if (isset($errores['nombre'])): ?><small class="error"><?= e($errores['nombre']) ?></small><?php endif; ?>
+    </div>
+    <div class="grid-2">
+      <div class="field">
+        <label for="nif">NIF / CIF</label>
+        <input id="nif" name="nif" value="<?= e($c['nif']) ?>" maxlength="20">
+        <?php if (isset($errores['nif'])): ?><small class="error"><?= e($errores['nif']) ?></small><?php endif; ?>
+      </div>
+      <div class="field">
+        <label for="telefono">Teléfono</label>
+        <input id="telefono" name="telefono" value="<?= e($c['telefono']) ?>" maxlength="40">
+      </div>
+    </div>
+    <div class="field">
+      <label for="email">Email</label>
+      <input type="email" id="email" name="email" value="<?= e($c['email']) ?>" maxlength="190">
+      <?php if (isset($errores['email'])): ?><small class="error"><?= e($errores['email']) ?></small><?php endif; ?>
+    </div>
+    <div class="field">
+      <label for="notas">Notas</label>
+      <textarea id="notas" name="notas" rows="3"><?= e($c['notas']) ?></textarea>
+    </div>
+    <?php if (isAdmin()): ?>
+      <label class="switch"><input type="checkbox" name="activo" value="1" <?= $c['activo'] ? 'checked' : '' ?>><span></span> Activo (aparece en el buscador del temporizador)</label>
+    <?php endif; ?>
+    <div class="form-actions">
+      <a href="clientes.php" class="btn btn-ghost">Volver</a>
+      <button class="btn btn-primary"><?= $editar ? 'Guardar cambios' : 'Crear cliente' ?></button>
+    </div>
+  </form>
+  <?php if ($editar): ?>
+    <form method="post" class="danger-zone" data-confirm="¿Eliminar el cliente «<?= e($c['nombre']) ?>» y sus proyectos?">
+      <?= csrfField() ?>
+      <input type="hidden" name="accion" value="borrar">
+      <button class="btn btn-sm btn-ghost text-danger"><?= icon('trash') ?> Eliminar cliente</button>
+      <small class="hint">Solo si no tiene fichajes.</small>
+    </form>
+  <?php endif; ?>
+</section>
+
+<?php if ($editar): ?>
+<section class="card">
+  <div class="card-head"><h3>Proyectos</h3><a href="fichajes.php?cliente=<?= (int) $c['id'] ?>&desde=" class="btn btn-sm"><?= icon('list') ?> Fichajes</a></div>
+  <?php if (!$proyectos): ?>
+    <p class="muted small">Este cliente no tiene proyectos. Los fichajes pueden ir sin proyecto.</p>
+  <?php else: ?>
+    <div class="table-wrap">
+      <table class="table">
+        <thead><tr><th>Proyecto</th><th class="right">€/h</th><th class="right">Total horas</th><th></th></tr></thead>
+        <tbody>
+        <?php foreach ($proyectos as $p): ?>
+          <tr class="<?= $p['activo'] ? '' : 'row-muted' ?>">
+            <td><strong><?= e($p['nombre']) ?></strong><?php if (!$p['activo']): ?> <span class="badge">inactivo</span><?php endif; ?></td>
+            <td class="right nowrap"><?= $p['coste_hora'] !== null ? e(dinero($p['coste_hora'])) : '<span class="muted">—</span>' ?></td>
+            <td class="right nowrap" title="Suma de <?= (int) $p['usuarios'] ?> usuario(s)"><?= e(duracion($p['segundos'])) ?></td>
+            <td class="right"><a href="proyecto_form.php?id=<?= (int) $p['id'] ?>" class="icon-btn" title="Editar"><?= icon('edit') ?></a></td>
+          </tr>
+        <?php endforeach; ?>
+        </tbody>
+      </table>
+    </div>
+  <?php endif; ?>
+  <form method="post" action="proyecto_form.php" class="inline-add">
+    <?= csrfField() ?>
+    <input type="hidden" name="cliente_id" value="<?= (int) $c['id'] ?>">
+    <input name="nombre" placeholder="Nuevo proyecto…" maxlength="190" required aria-label="Nombre del proyecto">
+    <div class="input-suffix sm"><input name="coste_hora" inputmode="decimal" placeholder="€/h" aria-label="Coste por hora"><span>€/h</span></div>
+    <button class="btn btn-primary btn-sm"><?= icon('plus') ?> Añadir</button>
+  </form>
+</section>
+<?php endif; ?>
+</div>
+<?php require __DIR__ . '/../templates/footer.php';

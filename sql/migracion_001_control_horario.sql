@@ -1,0 +1,87 @@
+-- =============================================================
+--  Control horario · Migración 001
+--  Añade clientes, proyectos y fichajes a una BD que ya tiene
+--  la plantilla base (tabla usuarios). Se puede ejecutar más de
+--  una vez: usa CREATE TABLE IF NOT EXISTS.
+--
+--  phpMyAdmin: selecciona la BD control_horario > Importar.
+--  Terminal:   /Applications/XAMPP/xamppfiles/bin/mysql -u root control_horario < sql/migracion_001_control_horario.sql
+-- =============================================================
+
+-- -------------------------------------------------------------
+--  Clientes: catálogo COMPARTIDO por todos los usuarios.
+--  No tiene usuario_id de propietario (no es dato privado);
+--  creado_por solo registra quién lo dio de alta.
+-- -------------------------------------------------------------
+CREATE TABLE IF NOT EXISTS clientes (
+  id              INT UNSIGNED NOT NULL AUTO_INCREMENT,
+  nombre          VARCHAR(190) NOT NULL,
+  nif             VARCHAR(20)  NULL,
+  email           VARCHAR(190) NULL,
+  telefono        VARCHAR(40)  NULL,
+  notas           TEXT NULL,
+  activo          TINYINT(1) NOT NULL DEFAULT 1,
+  creado_por      INT UNSIGNED NULL,
+  creado_en       DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  actualizado_en  DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+  PRIMARY KEY (id),
+  UNIQUE KEY uq_clientes_nombre (nombre),
+  KEY idx_clientes_nif (nif),
+  KEY idx_clientes_activo (activo),
+  CONSTRAINT fk_clientes_creado_por FOREIGN KEY (creado_por)
+    REFERENCES usuarios (id) ON DELETE SET NULL ON UPDATE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- -------------------------------------------------------------
+--  Proyectos de cada cliente (opcionales en el fichaje).
+--  También compartidos: el total de horas del proyecto suma las
+--  de todos los usuarios.
+-- -------------------------------------------------------------
+CREATE TABLE IF NOT EXISTS proyectos (
+  id              INT UNSIGNED NOT NULL AUTO_INCREMENT,
+  cliente_id      INT UNSIGNED NOT NULL,
+  nombre          VARCHAR(190) NOT NULL,
+  coste_hora      DECIMAL(10,2) NULL,
+  activo          TINYINT(1) NOT NULL DEFAULT 1,
+  creado_por      INT UNSIGNED NULL,
+  creado_en       DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  actualizado_en  DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+  PRIMARY KEY (id),
+  UNIQUE KEY uq_proyectos_cliente_nombre (cliente_id, nombre),
+  CONSTRAINT fk_proyectos_cliente FOREIGN KEY (cliente_id)
+    REFERENCES clientes (id) ON DELETE RESTRICT ON UPDATE CASCADE,
+  CONSTRAINT fk_proyectos_creado_por FOREIGN KEY (creado_por)
+    REFERENCES usuarios (id) ON DELETE SET NULL ON UPDATE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- -------------------------------------------------------------
+--  Fichajes: pertenecen a cada usuario (usuario_id + FK).
+--  fin = NULL  => temporizador en marcha.
+--  coste_hora se copia del proyecto al fichar (se puede cambiar),
+--  así el importe no cambia si luego se modifica la tarifa.
+-- -------------------------------------------------------------
+CREATE TABLE IF NOT EXISTS fichajes (
+  id              INT UNSIGNED NOT NULL AUTO_INCREMENT,
+  usuario_id      INT UNSIGNED NOT NULL,
+  cliente_id      INT UNSIGNED NOT NULL,
+  proyecto_id     INT UNSIGNED NULL,
+  descripcion     TEXT NULL,
+  inicio          DATETIME NOT NULL,
+  fin             DATETIME NULL,
+  coste_hora      DECIMAL(10,2) NULL,
+  facturado       TINYINT(1) NOT NULL DEFAULT 0,
+  facturado_en    DATE NULL,
+  creado_en       DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  actualizado_en  DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+  PRIMARY KEY (id),
+  KEY idx_fichajes_usuario_inicio (usuario_id, inicio),
+  KEY idx_fichajes_usuario_activo (usuario_id, fin),
+  KEY idx_fichajes_cliente (cliente_id),
+  KEY idx_fichajes_proyecto (proyecto_id),
+  CONSTRAINT fk_fichajes_usuario FOREIGN KEY (usuario_id)
+    REFERENCES usuarios (id) ON DELETE RESTRICT ON UPDATE CASCADE,
+  CONSTRAINT fk_fichajes_cliente FOREIGN KEY (cliente_id)
+    REFERENCES clientes (id) ON DELETE RESTRICT ON UPDATE CASCADE,
+  CONSTRAINT fk_fichajes_proyecto FOREIGN KEY (proyecto_id)
+    REFERENCES proyectos (id) ON DELETE SET NULL ON UPDATE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;

@@ -1,0 +1,183 @@
+<?php
+/**
+ * Crear un fichaje a mano o editar uno existente (hora de inicio/fin incluidas).
+ */
+require __DIR__ . '/../includes/bootstrap.php';
+requireLogin();
+
+$editar = isset($_GET['id']);
+$f = $editar
+    ? requireOwned('fichajes', $_GET['id'])          // 404 si no es suyo
+    : ['cliente_id' => null, 'proyecto_id' => null, 'descripcion' => '', 'coste_hora' => null, 'facturado' => 0,
+       'inicio' => date('Y-m-d H:00:00', strtotime('-1 hour')), 'fin' => date('Y-m-d H:00:00'), 'usuario_id' => currentUserId()];
+
+$cli = $f['cliente_id'] ? cliente((int) $f['cliente_id']) : null;
+$pro = $f['proyecto_id'] ? proyecto((int) $f['proyecto_id']) : null;
+$v = [
+    'usuario_id'      => (int) $f['usuario_id'],
+    'cliente_id'      => $cli['id'] ?? '',
+    'cliente_nombre'  => $cli['nombre'] ?? '',
+    'proyecto_id'     => $pro['id'] ?? '',
+    'proyecto_nombre' => $pro['nombre'] ?? '',
+    'inicio'          => datetimeLocal($f['inicio']),
+    'fin'             => datetimeLocal($f['fin']),
+    'coste_hora'      => decimalInput($f['coste_hora']),
+    'descripcion'     => $f['descripcion'] ?? '',
+    'facturado'       => (bool) $f['facturado'],
+];
+$enMarcha = $editar && $f['fin'] === null;
+$errores = [];
+
+if (isPost()) {
+    foreach (['cliente_id', 'cliente_nombre', 'proyecto_id', 'proyecto_nombre', 'inicio', 'fin', 'coste_hora', 'descripcion'] as $k) {
+        $v[$k] = input($k);
+    }
+    $v['facturado'] = isset($_POST['facturado']);
+    // Usuario normal: siempre él mismo. Admin: puede asignar el fichaje a otra persona.
+    $v['usuario_id'] = ownerIdForWrite(intParam($_POST, 'usuario_id'));
+
+    $inicio = parseDatetimeLocal($v['inicio']);
+    $fin    = $v['fin'] !== '' ? parseDatetimeLocal($v['fin']) : null;
+    $coste  = parseDecimal($v['coste_hora']);
+
+    if (!$inicio) {
+        $errores['inicio'] = 'Indica la fecha y hora de inicio.';
+    }
+    if ($v['fin'] !== '' && !$fin) {
+        $errores['fin'] = 'La hora de fin no es válida.';
+    } elseif (!$fin && !$enMarcha) {
+        $errores['fin'] = 'Indica la hora de fin.';
+    } elseif ($fin && $inicio && $fin <= $inicio) {
+        $errores['fin'] = 'El fin debe ser posterior al inicio.';
+    }
+    if ($inicio && $inicio > ahora()) {
+        $errores['inicio'] = 'El inicio no puede estar en el futuro.';
+    }
+    if ($coste === false) {
+        $errores['coste_hora'] = 'Escribe un importe válido, por ejemplo 45,00.';
+    }
+    if (trim($v['cliente_nombre']) === '') {
+        $errores['cliente'] = 'Indica el cliente.';
+    }
+
+    if (!$errores) {
+        $clienteId  = resolverCliente(intParam($_POST, 'cliente_id'), $v['cliente_nombre']);
+        $proyectoId = resolverProyecto($clienteId, intParam($_POST, 'proyecto_id'), $v['proyecto_nombre'], $coste);
+        if ($coste === null && $proyectoId && !$editar) {
+            $t = proyecto($proyectoId)['coste_hora'];
+            $coste = $t !== null ? (float) $t : null;
+        }
+        completarTarifaProyecto($proyectoId, $coste);
+        $datos = [
+            ':u' => $v['usuario_id'], ':c' => $clienteId, ':p' => $proyectoId, ':d' => $v['descripcion'] ?: null,
+            ':i' => $inicio, ':fin' => $fin, ':ch' => $coste, ':fa' => $v['facturado'] ? 1 : 0, ':fa2' => $v['facturado'] ? 1 : 0,
+        ];
+        if ($editar) {
+            [$guard, $gp] = writeGuard();
+            query(
+                "UPDATE fichajes SET usuario_id = :u, cliente_id = :c, proyecto_id = :p, descripcion = :d, inicio = :i, fin = :fin,
+                        coste_hora = :ch, facturado = :fa, facturado_en = IF(:fa2 = 1, COALESCE(facturado_en, CURDATE()), NULL)
+                  WHERE id = :id $guard",
+                $datos + [':id' => $f['id']] + $gp
+            );
+            flash('success', 'Fichaje actualizado.');
+        } else {
+            query(
+                'INSERT INTO fichajes (usuario_id, cliente_id, proyecto_id, descripcion, inicio, fin, coste_hora, facturado, facturado_en)
+                 VALUES (:u, :c, :p, :d, :i, :fin, :ch, :fa, IF(:fa2 = 1, CURDATE(), NULL))',
+                $datos
+            );
+            flash('success', 'Fichaje añadido.');
+        }
+        redirect('fichajes.php');
+    }
+}
+
+$total = $pro ? totalProyecto((int) $pro['id']) : null;
+$pageTitle = $editar ? 'Editar fichaje' : 'Añadir fichaje a mano';
+require __DIR__ . '/../templates/header.php';
+?>
+<section class="card narrow">
+  <form method="post" class="form" id="timer-form">
+    <?= csrfField() ?>
+
+    <?php if (isAdmin()): ?>
+      <div class="field">
+        <label for="usuario_id">Usuario</label>
+        <select id="usuario_id" name="usuario_id">
+          <?php foreach (userOptions(false) as $id => $nombre): ?>
+            <option value="<?= (int) $id ?>" <?= $v['usuario_id'] === (int) $id ? 'selected' : '' ?>><?= e($nombre) ?></option>
+          <?php endforeach; ?>
+        </select>
+      </div>
+    <?php endif; ?>
+
+    <div class="grid-2">
+      <div class="field">
+        <label for="cliente_nombre">Cliente</label>
+        <div class="combo" data-combo="clientes" data-endpoint="api.php?accion=clientes">
+          <input id="cliente_nombre" name="cliente_nombre" value="<?= e($v['cliente_nombre']) ?>" placeholder="Escribe para buscar…"
+                 autocomplete="off" required role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="lista-clientes">
+          <input type="hidden" name="cliente_id" value="<?= e((string) $v['cliente_id']) ?>">
+          <ul class="combo-list" id="lista-clientes" role="listbox" hidden></ul>
+        </div>
+        <?php if (isset($errores['cliente'])): ?><small class="error"><?= e($errores['cliente']) ?></small><?php endif; ?>
+      </div>
+      <div class="field">
+        <label for="proyecto_nombre">Proyecto <span class="muted">(opcional)</span></label>
+        <div class="combo" data-combo="proyectos" data-endpoint="api.php?accion=proyectos">
+          <input id="proyecto_nombre" name="proyecto_nombre" value="<?= e($v['proyecto_nombre']) ?>" placeholder="Sin proyecto"
+                 autocomplete="off" role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="lista-proyectos">
+          <input type="hidden" name="proyecto_id" value="<?= e((string) $v['proyecto_id']) ?>">
+          <ul class="combo-list" id="lista-proyectos" role="listbox" hidden></ul>
+        </div>
+        <div class="project-total" data-project-total <?= ($total && $total['segundos'] > 0) ? '' : 'hidden' ?>>
+          <?= icon('clock') ?><span>Total del proyecto: <strong data-project-hours><?= $total ? e(duracion($total['segundos'])) : '' ?></strong></span>
+          <small class="muted">todos los usuarios</small>
+        </div>
+      </div>
+    </div>
+
+    <div class="grid-2">
+      <div class="field">
+        <label for="inicio">Inicio</label>
+        <input type="datetime-local" id="inicio" name="inicio" value="<?= e($v['inicio']) ?>" required>
+        <?php if (isset($errores['inicio'])): ?><small class="error"><?= e($errores['inicio']) ?></small><?php endif; ?>
+      </div>
+      <div class="field">
+        <label for="fin">Fin</label>
+        <input type="datetime-local" id="fin" name="fin" value="<?= e($v['fin']) ?>" <?= $enMarcha ? '' : 'required' ?>>
+        <?php if ($enMarcha): ?><small class="hint">Déjalo vacío para que el temporizador siga en marcha.</small><?php endif; ?>
+        <?php if (isset($errores['fin'])): ?><small class="error"><?= e($errores['fin']) ?></small><?php endif; ?>
+      </div>
+    </div>
+
+    <div class="grid-2">
+      <div class="field">
+        <label for="coste_hora">Coste por hora <span class="muted">(opcional)</span></label>
+        <div class="input-suffix">
+          <input id="coste_hora" name="coste_hora" value="<?= e($v['coste_hora']) ?>" inputmode="decimal" placeholder="0,00">
+          <span>€/h</span>
+        </div>
+        <?php if (isset($errores['coste_hora'])): ?><small class="error"><?= e($errores['coste_hora']) ?></small><?php endif; ?>
+      </div>
+      <div class="field field-switch">
+        <label class="switch">
+          <input type="checkbox" name="facturado" value="1" <?= $v['facturado'] ? 'checked' : '' ?>>
+          <span></span> Facturado
+        </label>
+      </div>
+    </div>
+
+    <div class="field">
+      <label for="descripcion">Trabajo realizado</label>
+      <textarea id="descripcion" name="descripcion" rows="7"><?= e($v['descripcion']) ?></textarea>
+    </div>
+
+    <div class="form-actions">
+      <a href="fichajes.php" class="btn btn-ghost">Cancelar</a>
+      <button class="btn btn-primary"><?= $editar ? 'Guardar cambios' : 'Añadir fichaje' ?></button>
+    </div>
+  </form>
+</section>
+<?php require __DIR__ . '/../templates/footer.php';

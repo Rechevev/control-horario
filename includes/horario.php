@@ -1,0 +1,295 @@
+<?php
+declare(strict_types=1);
+
+/**
+ * =============================================================================
+ *  CONTROL HORARIO · funciones del dominio
+ * =============================================================================
+ *  - clientes y proyectos: catálogo COMPARTIDO (todos los ven, cualquiera puede
+ *    crear desde el temporizador; editar/borrar/importar solo el admin).
+ *  - fichajes: tienen propietario (usuario_id) y pasan por ownership.php.
+ *  - La única cifra común entre usuarios es el total de horas de un proyecto.
+ * =============================================================================
+ */
+
+if (!in_array('fichajes', OWNED_TABLES, true)) {
+    http_response_code(500);
+    exit("Falta añadir 'fichajes' a OWNED_TABLES en config/config.php, por ejemplo: const OWNED_TABLES = ['fichajes'];" . PHP_EOL);
+}
+
+/** Fecha/hora actual en formato DATETIME, con la zona horaria de la app. */
+function ahora(): string
+{
+    return date('Y-m-d H:i:s');
+}
+
+/**
+ * Expresión SQL de la duración en segundos de un fichaje (activo = hasta ahora).
+ * "Ahora" se toma de PHP (misma zona horaria que inicio/fin) y va como literal
+ * entrecomillado con PDO::quote: con consultas preparadas reales un mismo
+ * marcador no puede repetirse y esta expresión aparece varias veces por consulta.
+ */
+function sqlSegundos(string $alias = 'f'): string
+{
+    return "TIMESTAMPDIFF(SECOND, $alias.inicio, COALESCE($alias.fin, " . db()->quote(ahora()) . '))';
+}
+
+// --- Tarificación ---------------------------------------------------------------
+// Se factura en bloques (por defecto 30 min), con un mínimo y unos minutos de cortesía:
+//   hasta 35 min => 0,5 h · de 35 a 65 min => 1 h · de 65 a 95 min => 1,5 h…
+// Se pueden cambiar definiendo estas constantes en config.php.
+defined('TARIFA_BLOQUE_MIN')   || define('TARIFA_BLOQUE_MIN', 30);
+defined('TARIFA_MINIMO_MIN')   || define('TARIFA_MINIMO_MIN', 30);
+defined('TARIFA_CORTESIA_MIN') || define('TARIFA_CORTESIA_MIN', 5);
+
+/** Segundos reales => segundos facturables según la regla de bloques. */
+function segundosFacturables(int|float|null $seg): int
+{
+    $seg = (int) $seg;
+    if ($seg <= 0) {
+        return 0;
+    }
+    $bloque = TARIFA_BLOQUE_MIN * 60;
+    $bloques = (int) ceil(max(0, $seg - TARIFA_CORTESIA_MIN * 60) / $bloque);
+    return max(TARIFA_MINIMO_MIN * 60, $bloques * $bloque);
+}
+
+/** Misma regla en SQL, para totales (recibe la expresión de segundos reales). */
+function sqlFacturable(string $segExpr): string
+{
+    $b = TARIFA_BLOQUE_MIN * 60;
+    $c = TARIFA_CORTESIA_MIN * 60;
+    $m = TARIFA_MINIMO_MIN * 60;
+    return "IF(($segExpr) <= 0, 0, GREATEST($m, CEIL(GREATEST(0, ($segExpr) - $c) / $b) * $b))";
+}
+
+/** Importe de un fichaje: horas facturables × coste/hora (null si no tiene tarifa). */
+function importeFichaje(int|float|null $seg, int|float|string|null $costeHora): ?float
+{
+    return ($costeHora === null || $costeHora === '') ? null : segundosFacturables($seg) / 3600 * (float) $costeHora;
+}
+
+/** 3725 => "01:02:05" */
+function hms(int $seg): string
+{
+    $seg = max(0, $seg);
+    return sprintf('%02d:%02d:%02d', intdiv($seg, 3600), intdiv($seg % 3600, 60), $seg % 60);
+}
+
+/** 3725 => "1 h 02 min" · 300 => "5 min" */
+function duracion(int|float|null $seg): string
+{
+    $seg = (int) round((float) $seg);
+    if ($seg < 60) {
+        return $seg > 0 ? '< 1 min' : '0 min';
+    }
+    $h = intdiv($seg, 3600);
+    $m = intdiv($seg % 3600, 60);
+    return $h > 0 ? sprintf('%d h %02d min', $h, $m) : sprintf('%d min', $m);
+}
+
+/** 3725 => "1,03" (horas decimales para informes y CSV) */
+function horasDecimal(int|float|null $seg, int $dec = 2): string
+{
+    return number_format(((float) $seg) / 3600, $dec, ',', '');
+}
+
+function dinero(int|float|string|null $valor): string
+{
+    return number_format((float) $valor, 2, ',', '.') . ' €';
+}
+
+/** Acepta "12,5", "12.50", "1.234,56" o "" (=> null). Devuelve false si no es válido. */
+function parseDecimal(string $txt): float|null|false
+{
+    $txt = str_replace([' ', '€'], '', trim($txt));
+    if ($txt === '') {
+        return null;
+    }
+    if (str_contains($txt, ',')) {               // formato español: 1.234,56
+        $txt = str_replace(['.', ','], ['', '.'], $txt);
+    }
+    if (!is_numeric($txt) || (float) $txt < 0 || (float) $txt > 99999999) {
+        return false;
+    }
+    return round((float) $txt, 2);
+}
+
+/** Valor para un <input> de importe: 45.00 => "45,00" */
+function decimalInput(int|float|string|null $v): string
+{
+    return ($v === null || $v === '') ? '' : number_format((float) $v, 2, ',', '');
+}
+
+/** Convierte "2026-12-05T09:30" (datetime-local) en DATETIME o null. */
+function parseDatetimeLocal(string $txt): ?string
+{
+    $d = DateTime::createFromFormat('!Y-m-d\TH:i', $txt) ?: DateTime::createFromFormat('!Y-m-d\TH:i:s', $txt);
+    return $d ? $d->format('Y-m-d H:i:s') : null;
+}
+
+function datetimeLocal(?string $dt): string
+{
+    return $dt ? (new DateTime($dt))->format('Y-m-d\TH:i') : '';
+}
+
+/** Fecha Y-m-d válida de $_GET o el valor por defecto. */
+function fechaParam(string $clave, ?string $porDefecto = null): ?string
+{
+    $v = $_GET[$clave] ?? '';
+    $d = is_string($v) ? DateTime::createFromFormat('!Y-m-d', $v) : false;
+    return ($d && $d->format('Y-m-d') === $v) ? $v : $porDefecto;
+}
+
+// --- Catálogo de clientes y proyectos -----------------------------------------
+
+function cliente(int $id): ?array
+{
+    return query('SELECT * FROM clientes WHERE id = :id', [':id' => $id])->fetch() ?: null;
+}
+
+function proyecto(int $id): ?array
+{
+    return query('SELECT * FROM proyectos WHERE id = :id', [':id' => $id])->fetch() ?: null;
+}
+
+/**
+ * Resuelve el cliente elegido en el buscador:
+ *  - si llega un id válido, ese cliente;
+ *  - si solo llega texto, busca por nombre exacto (sin distinguir mayúsculas
+ *    ni tildes) y, si no existe, lo crea en el catálogo.
+ * Devuelve el id o null si no se indicó nada.
+ */
+function resolverCliente(?int $id, string $nombre): ?int
+{
+    $nombre = trim(preg_replace('/\s+/u', ' ', $nombre));
+    if ($id && ($c = cliente($id)) && ($nombre === '' || mb_strtolower($c['nombre']) === mb_strtolower($nombre))) {
+        return (int) $c['id'];
+    }
+    if ($nombre === '') {
+        return null;
+    }
+    $nombre = mb_substr($nombre, 0, 190);
+    $existe = query('SELECT id FROM clientes WHERE nombre = :n LIMIT 1', [':n' => $nombre])->fetchColumn();
+    if ($existe) {
+        return (int) $existe;
+    }
+    query('INSERT INTO clientes (nombre, creado_por) VALUES (:n, :u)', [':n' => $nombre, ':u' => currentUserId()]);
+    return (int) db()->lastInsertId();
+}
+
+/** Igual que resolverCliente() pero para un proyecto DEL cliente indicado. */
+function resolverProyecto(int $clienteId, ?int $id, string $nombre, ?float $costeHora = null): ?int
+{
+    $nombre = trim(preg_replace('/\s+/u', ' ', $nombre));
+    if ($id && ($p = proyecto($id)) && (int) $p['cliente_id'] === $clienteId
+        && ($nombre === '' || mb_strtolower($p['nombre']) === mb_strtolower($nombre))) {
+        return (int) $p['id'];
+    }
+    if ($nombre === '') {
+        return null;
+    }
+    $nombre = mb_substr($nombre, 0, 190);
+    $existe = query('SELECT id FROM proyectos WHERE cliente_id = :c AND nombre = :n LIMIT 1', [':c' => $clienteId, ':n' => $nombre])->fetchColumn();
+    if ($existe) {
+        return (int) $existe;
+    }
+    query(
+        'INSERT INTO proyectos (cliente_id, nombre, coste_hora, creado_por) VALUES (:c, :n, :ch, :u)',
+        [':c' => $clienteId, ':n' => $nombre, ':ch' => $costeHora, ':u' => currentUserId()]
+    );
+    return (int) db()->lastInsertId();
+}
+
+/** Si el proyecto aún no tiene tarifa, guarda la indicada en el fichaje. */
+function completarTarifaProyecto(?int $proyectoId, ?float $coste): void
+{
+    if ($proyectoId && $coste !== null) {
+        query('UPDATE proyectos SET coste_hora = :ch WHERE id = :id AND coste_hora IS NULL', [':ch' => $coste, ':id' => $proyectoId]);
+    }
+}
+
+/**
+ * Total de segundos dedicados a un proyecto por TODOS los usuarios.
+ * Es la única cifra compartida: por eso aquí NO se aplica ownerScope().
+ * Solo cuenta fichajes terminados (horas "previas").
+ */
+function totalProyecto(int $proyectoId): array
+{
+    $r = query(
+        'SELECT COUNT(*) AS fichajes, COALESCE(SUM(TIMESTAMPDIFF(SECOND, inicio, fin)), 0) AS segundos,
+                COUNT(DISTINCT usuario_id) AS usuarios
+           FROM fichajes WHERE proyecto_id = :p AND fin IS NOT NULL',
+        [':p' => $proyectoId]
+    )->fetch();
+    return array_map('intval', $r);
+}
+
+/** Temporizadores en marcha de un usuario (los más recientes primero). */
+function temporizadoresActivos(int $usuarioId): array
+{
+    return query(
+        'SELECT f.id, f.inicio, f.descripcion, c.nombre AS cliente, p.nombre AS proyecto,
+                ' . sqlSegundos('f') . ' AS segundos
+           FROM fichajes f
+           JOIN clientes c ON c.id = f.cliente_id
+      LEFT JOIN proyectos p ON p.id = f.proyecto_id
+          WHERE f.usuario_id = :u AND f.fin IS NULL
+          ORDER BY f.inicio DESC',
+        [':u' => $usuarioId]
+    )->fetchAll();
+}
+
+/** "Cliente · Proyecto" para títulos y eventos del calendario. */
+function etiquetaFichaje(array $f): string
+{
+    return $f['cliente'] . (!empty($f['proyecto']) ? ' · ' . $f['proyecto'] : '');
+}
+
+/**
+ * Filtros del listado de fichajes (los comparte la exportación CSV).
+ * Devuelve [$where, $params, $filtros]. Empieza SIEMPRE por ownerScope().
+ */
+function filtrosFichajes(): array
+{
+    [$where, $params] = ownerScope('f');
+
+    $filtros = [
+        'desde'     => fechaParam('desde', date('Y-m-01')),
+        'hasta'     => fechaParam('hasta'),
+        'q'         => trim((string) ($_GET['q'] ?? '')),
+        'cliente'   => intParam($_GET, 'cliente'),
+        'facturado' => in_array($_GET['facturado'] ?? '', ['si', 'no'], true) ? $_GET['facturado'] : '',
+    ];
+    if (isset($_GET['desde']) && $_GET['desde'] === '') {
+        $filtros['desde'] = null;            // "desde" vacío a propósito = sin límite
+    }
+    if ($filtros['desde']) {
+        $where .= ' AND f.inicio >= :desde';
+        $params[':desde'] = $filtros['desde'];
+    }
+    if ($filtros['hasta']) {
+        $where .= ' AND f.inicio < :hasta';
+        $params[':hasta'] = date('Y-m-d', strtotime($filtros['hasta'] . ' +1 day'));
+    }
+    if ($filtros['cliente']) {
+        $where .= ' AND f.cliente_id = :cliente';
+        $params[':cliente'] = $filtros['cliente'];
+    }
+    if ($filtros['facturado'] !== '') {
+        $where .= ' AND f.facturado = :facturado';
+        $params[':facturado'] = $filtros['facturado'] === 'si' ? 1 : 0;
+    }
+    if ($filtros['q'] !== '') {
+        $like = '%' . addcslashes($filtros['q'], '%_\\') . '%';
+        $where .= ' AND (c.nombre LIKE :q1 OR p.nombre LIKE :q2 OR f.descripcion LIKE :q3)';
+        $params += [':q1' => $like, ':q2' => $like, ':q3' => $like];
+    }
+    return [$where, $params, $filtros];
+}
+
+/** FROM + JOINs comunes de los listados de fichajes. */
+const SQL_FICHAJES_FROM = 'FROM fichajes f
+       JOIN clientes c ON c.id = f.cliente_id
+  LEFT JOIN proyectos p ON p.id = f.proyecto_id
+       JOIN usuarios u ON u.id = f.usuario_id';

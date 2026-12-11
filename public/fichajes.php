@@ -1,0 +1,188 @@
+<?php
+/**
+ * Listado de fichajes con filtros, totales, marcado de facturado y exportación.
+ * El usuario ve los suyos; el admin, los de todos o los de "Ver datos de".
+ */
+require __DIR__ . '/../includes/bootstrap.php';
+requireLogin();
+
+[$where, $params, $flt] = filtrosFichajes();
+$seg = sqlSegundos('f');
+$fac = sqlFacturable($seg);
+
+$tot = query(
+    "SELECT COUNT(*) AS n,
+            COALESCE(SUM($seg), 0) AS segundos,
+            COALESCE(SUM($fac), 0) AS seg_fact,
+            COALESCE(SUM($fac / 3600 * f.coste_hora), 0) AS importe,
+            COALESCE(SUM(IF(f.facturado = 0, $fac, 0)), 0) AS seg_pend,
+            COALESCE(SUM(IF(f.facturado = 0, $fac / 3600 * f.coste_hora, 0)), 0) AS imp_pend
+     " . SQL_FICHAJES_FROM . " WHERE $where",
+    $params
+)->fetch();
+
+$porPag       = 25;
+$total        = (int) $tot['n'];
+$totalPaginas = max(1, (int) ceil($total / $porPag));
+$pagina       = min(intParam($_GET, 'pagina') ?? 1, $totalPaginas);
+$offset       = ($pagina - 1) * $porPag;
+
+$filas = query(
+    "SELECT f.id, f.inicio, f.fin, f.descripcion, f.coste_hora, f.facturado,
+            c.nombre AS cliente, p.nombre AS proyecto, u.nombre AS propietario,
+            $seg AS segundos
+     " . SQL_FICHAJES_FROM . "
+      WHERE $where
+      ORDER BY f.inicio DESC
+      LIMIT $porPag OFFSET $offset",
+    $params
+)->fetchAll();
+
+$verPropietario = isAdmin() && viewingUserId() === null;
+$clienteSel = $flt['cliente'] ? cliente($flt['cliente']) : null;
+$volver = urlWith([]);
+
+$pageTitle = 'Fichajes';
+require __DIR__ . '/../templates/header.php';
+?>
+<section class="stats">
+  <div class="stat">
+    <span class="stat-icon"><?= icon('clock') ?></span>
+    <span class="stat-body"><small>Horas en el periodo</small><strong><?= e(duracion($tot['segundos'])) ?></strong><small>Facturables: <?= e(horasDecimal($tot['seg_fact'])) ?> h</small></span>
+  </div>
+  <div class="stat">
+    <span class="stat-icon ok"><?= icon('euro') ?></span>
+    <span class="stat-body"><small>Importe</small><strong><?= e(dinero($tot['importe'])) ?></strong></span>
+  </div>
+  <div class="stat">
+    <span class="stat-icon warn"><?= icon('euro') ?></span>
+    <span class="stat-body"><small>Pendiente de facturar</small><strong><?= e(dinero($tot['imp_pend'])) ?></strong><small><?= e(duracion($tot['seg_pend'])) ?></small></span>
+  </div>
+</section>
+
+<section class="card">
+  <form method="get" class="filters">
+    <div class="field"><label for="desde">Desde</label><input type="date" id="desde" name="desde" value="<?= e($flt['desde']) ?>"></div>
+    <div class="field"><label for="hasta">Hasta</label><input type="date" id="hasta" name="hasta" value="<?= e($flt['hasta']) ?>"></div>
+    <div class="field">
+      <label for="facturado">Facturado</label>
+      <select id="facturado" name="facturado">
+        <option value="">Todos</option>
+        <option value="no" <?= $flt['facturado'] === 'no' ? 'selected' : '' ?>>Pendientes</option>
+        <option value="si" <?= $flt['facturado'] === 'si' ? 'selected' : '' ?>>Facturados</option>
+      </select>
+    </div>
+    <div class="field grow"><label for="q">Buscar</label><input type="search" id="q" name="q" value="<?= e($flt['q']) ?>" placeholder="Cliente, proyecto o descripción…"></div>
+    <?php if ($clienteSel): ?><input type="hidden" name="cliente" value="<?= (int) $clienteSel['id'] ?>"><?php endif; ?>
+    <div class="filters-actions">
+      <button class="btn btn-primary">Filtrar</button>
+      <a href="fichajes.php" class="btn btn-ghost">Limpiar</a>
+    </div>
+  </form>
+  <?php if ($clienteSel): ?>
+    <p class="filter-chip">Cliente: <strong><?= e($clienteSel['nombre']) ?></strong> <a href="<?= e(urlWith(['cliente' => null])) ?>" aria-label="Quitar filtro">&times;</a></p>
+  <?php endif; ?>
+</section>
+
+<section class="card">
+  <div class="card-head">
+    <h3><?= $total ?> fichaje<?= $total === 1 ? '' : 's' ?></h3>
+    <div class="btn-row">
+      <form method="get" action="exportar_ics.php" class="ics-form" title="Descarga un .ics con el trabajo de ese día para Outlook (con recordatorio para lo pendiente de facturar)">
+        <input type="date" name="fecha" value="<?= e($flt['hasta'] ?? date('Y-m-d')) ?>" aria-label="Día a exportar">
+        <button class="btn btn-sm"><?= icon('calendar') ?> Outlook</button>
+      </form>
+      <a href="<?= e('exportar_csv.php?' . http_build_query(array_diff_key($_GET, ['pagina' => 1]))) ?>" class="btn btn-sm"><?= icon('download') ?> CSV</a>
+      <a href="fichaje_form.php" class="btn btn-sm btn-primary"><?= icon('plus') ?> Añadir a mano</a>
+    </div>
+  </div>
+
+  <?php if (!$filas): ?>
+    <div class="empty-state">
+      <?= icon('clock') ?>
+      <p>No hay fichajes con estos filtros.</p>
+      <a href="temporizador.php" class="btn btn-primary btn-sm">Ir al temporizador</a>
+    </div>
+  <?php else: ?>
+  <form method="post" action="fichaje_accion.php" id="lote">
+    <?= csrfField() ?>
+    <input type="hidden" name="accion" value="facturar_lote">
+    <input type="hidden" name="volver" value="<?= e($volver) ?>">
+    <div class="bulk-bar" data-bulk-bar hidden>
+      <span data-bulk-count>0 seleccionados</span>
+      <button class="btn btn-sm" name="valor" value="1"><?= icon('check') ?> Marcar facturados</button>
+      <button class="btn btn-sm btn-ghost" name="valor" value="0">Marcar pendientes</button>
+    </div>
+  </form>
+  <div class="table-wrap">
+    <table class="table">
+      <thead>
+        <tr>
+          <th class="check-col"><input type="checkbox" data-check-all aria-label="Seleccionar todos"></th>
+          <th>Fecha</th>
+          <th>Cliente / proyecto</th>
+          <?php if ($verPropietario): ?><th>Usuario</th><?php endif; ?>
+          <th class="right">Duración</th>
+          <th class="right" title="Mínimo <?= TARIFA_MINIMO_MIN ?> min, bloques de <?= TARIFA_BLOQUE_MIN ?> min y <?= TARIFA_CORTESIA_MIN ?> min de cortesía">Facturable</th>
+          <th class="right">Importe</th>
+          <th>Facturado</th>
+          <th class="right">Acciones</th>
+        </tr>
+      </thead>
+      <tbody>
+      <?php foreach ($filas as $r): $activo = $r['fin'] === null; ?>
+        <tr class="<?= $activo ? 'row-live' : '' ?>">
+          <td class="check-col"><input type="checkbox" name="ids[]" value="<?= (int) $r['id'] ?>" form="lote" data-check aria-label="Seleccionar"></td>
+          <td class="nowrap">
+            <strong><?= fecha($r['inicio'], 'd/m/Y') ?></strong>
+            <div class="muted small"><?= fecha($r['inicio'], 'H:i') ?>–<?= $activo ? '<span class="badge badge-live">en marcha</span>' : fecha($r['fin'], 'H:i') ?></div>
+          </td>
+          <td>
+            <strong><?= e($r['cliente']) ?></strong><?php if ($r['proyecto']): ?> <span class="muted">· <?= e($r['proyecto']) ?></span><?php endif; ?>
+            <?php if ($r['descripcion']): ?><div class="muted clamp"><?= e(mb_strimwidth($r['descripcion'], 0, 110, '…')) ?></div><?php endif; ?>
+          </td>
+          <?php if ($verPropietario): ?>
+            <td><span class="cell-user"><span class="avatar sm"><?= e(iniciales($r['propietario'])) ?></span><?= e($r['propietario']) ?></span></td>
+          <?php endif; ?>
+          <td class="right nowrap"><?= e(duracion($r['segundos'])) ?></td>
+          <td class="right nowrap"><strong><?= e(horasDecimal(segundosFacturables($r['segundos']))) ?> h</strong></td>
+          <td class="right nowrap"><?= ($imp = importeFichaje($r['segundos'], $r['coste_hora'])) !== null ? e(dinero($imp)) : '<span class="muted">—</span>' ?></td>
+          <td>
+            <form method="post" action="fichaje_accion.php">
+              <?= csrfField() ?>
+              <input type="hidden" name="accion" value="facturado">
+              <input type="hidden" name="id" value="<?= (int) $r['id'] ?>">
+              <input type="hidden" name="valor" value="<?= $r['facturado'] ? '0' : '1' ?>">
+              <input type="hidden" name="volver" value="<?= e($volver) ?>">
+              <button class="badge-btn <?= $r['facturado'] ? 'badge-success' : 'badge-warning' ?>" title="Cambiar">
+                <?= $r['facturado'] ? icon('check') . 'Sí' : 'Pendiente' ?>
+              </button>
+            </form>
+          </td>
+          <td class="right actions">
+            <?php if ($activo): ?>
+              <form method="post" action="fichaje_accion.php">
+                <?= csrfField() ?>
+                <input type="hidden" name="accion" value="detener">
+                <input type="hidden" name="id" value="<?= (int) $r['id'] ?>">
+                <input type="hidden" name="volver" value="<?= e($volver) ?>">
+                <button class="icon-btn danger" title="Detener"><?= icon('stop') ?></button>
+              </form>
+            <?php endif; ?>
+            <a href="fichaje_form.php?id=<?= (int) $r['id'] ?>" class="icon-btn" title="Editar"><?= icon('edit') ?></a>
+            <form method="post" action="fichaje_borrar.php" data-confirm="¿Eliminar este fichaje de <?= e($r['cliente']) ?>?">
+              <?= csrfField() ?>
+              <input type="hidden" name="id" value="<?= (int) $r['id'] ?>">
+              <input type="hidden" name="volver" value="<?= e($volver) ?>">
+              <button class="icon-btn danger" title="Eliminar"><?= icon('trash') ?></button>
+            </form>
+          </td>
+        </tr>
+      <?php endforeach; ?>
+      </tbody>
+    </table>
+  </div>
+  <?php require __DIR__ . '/../templates/pagination.php'; ?>
+  <?php endif; ?>
+</section>
+<?php require __DIR__ . '/../templates/footer.php';

@@ -15,6 +15,8 @@ function db(): PDO
             PDO::ATTR_DEFAULT_FETCH_MODE => PDO::FETCH_ASSOC,
             PDO::ATTR_EMULATE_PREPARES   => false,   // consultas preparadas reales
         ]);
+        // Misma zona horaria en MySQL que en PHP (APP_TZ): CURRENT_TIMESTAMP, CURDATE()…
+        $pdo->exec("SET time_zone = '" . date('P') . "'");
     } catch (PDOException $ex) {
         error_log('Error de conexión BD: ' . $ex->getMessage());
         http_response_code(500);

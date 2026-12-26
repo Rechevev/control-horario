@@ -10,7 +10,8 @@ if ($editar) {
     requireAdmin();
     $c = cliente((int) (intParam($_GET, 'id') ?? 0)) ?? abort(404, 'El cliente no existe.');
 } else {
-    $c = ['nombre' => '', 'nif' => '', 'email' => '', 'telefono' => '', 'notas' => '', 'activo' => 1];
+    $c = ['nombre' => '', 'nif' => '', 'email' => '', 'telefono' => '', 'notas' => '', 'activo' => 1,
+          'tipo_habitual' => null, 'cuota_mensual' => null];
 }
 $errores = [];
 
@@ -18,6 +19,10 @@ if (isPost() && input('accion') === 'borrar' && $editar) {
     $usos = (int) query('SELECT COUNT(*) FROM fichajes WHERE cliente_id = :c', [':c' => $c['id']])->fetchColumn();
     if ($usos > 0) {
         flash('warning', "No se puede eliminar: tiene $usos fichajes. Desactívalo para que no aparezca en el buscador.");
+        redirect('cliente_form.php?id=' . (int) $c['id']);
+    }
+    if (query('SELECT 1 FROM bonos WHERE cliente_id = :c LIMIT 1', [':c' => $c['id']])->fetchColumn()) {
+        flash('warning', 'No se puede eliminar: tiene bonos. Desactívalo para que no aparezca en el buscador.');
         redirect('cliente_form.php?id=' . (int) $c['id']);
     }
     query('DELETE FROM proyectos WHERE cliente_id = :c', [':c' => $c['id']]);
@@ -34,6 +39,13 @@ if (isPost() && input('accion') !== 'borrar') {
     $c['nif'] = mb_strtoupper(str_replace([' ', '-', '.'], '', $c['nif']));
     if (isAdmin()) {
         $c['activo'] = isset($_POST['activo']) ? 1 : 0;
+        $c['tipo_habitual'] = isset(TIPOS_FICHAJE[input('tipo_habitual')]) ? input('tipo_habitual') : null;
+        $cuota = parseDecimal(input('cuota_mensual'));
+        if ($cuota === false) {
+            $errores['cuota_mensual'] = 'Escribe un importe válido, por ejemplo 120,00.';
+        } else {
+            $c['cuota_mensual'] = $cuota;
+        }
     }
 
     if ($c['nombre'] === '' || mb_strlen($c['nombre']) > 190) {
@@ -53,14 +65,17 @@ if (isPost() && input('accion') !== 'borrar') {
 
     if (!$errores) {
         $datos = [':n' => $c['nombre'], ':nif' => $c['nif'] ?: null, ':e' => $c['email'] ?: null,
-                  ':t' => $c['telefono'] ?: null, ':no' => $c['notas'] ?: null, ':a' => (int) $c['activo']];
+                  ':t' => $c['telefono'] ?: null, ':no' => $c['notas'] ?: null, ':a' => (int) $c['activo'],
+                  ':th' => $c['tipo_habitual'], ':cm' => $c['cuota_mensual']];
         if ($editar) {
-            query('UPDATE clientes SET nombre = :n, nif = :nif, email = :e, telefono = :t, notas = :no, activo = :a WHERE id = :id',
+            query('UPDATE clientes SET nombre = :n, nif = :nif, email = :e, telefono = :t, notas = :no, activo = :a,
+                    tipo_habitual = :th, cuota_mensual = :cm WHERE id = :id',
                 $datos + [':id' => $c['id']]);
             flash('success', 'Cliente actualizado.');
             redirect('cliente_form.php?id=' . (int) $c['id']);
         }
-        query('INSERT INTO clientes (nombre, nif, email, telefono, notas, activo, creado_por) VALUES (:n, :nif, :e, :t, :no, :a, :u)',
+        query('INSERT INTO clientes (nombre, nif, email, telefono, notas, activo, tipo_habitual, cuota_mensual, creado_por)
+               VALUES (:n, :nif, :e, :t, :no, :a, :th, :cm, :u)',
             $datos + [':u' => currentUserId()]);
         flash('success', 'Cliente creado.');
         redirect(isAdmin() ? 'cliente_form.php?id=' . (int) db()->lastInsertId() : 'clientes.php');
@@ -83,7 +98,8 @@ require __DIR__ . '/../templates/header.php';
 ?>
 <div class="<?= $editar ? 'grid-2 grid-wide' : '' ?>">
 <section class="card <?= $editar ? '' : 'narrow' ?>">
-  <div class="card-head"><h3>Datos del cliente</h3></div>
+  <div class="card-head"><h3>Datos del cliente</h3>
+    <?php if ($editar): ?><a href="bonos.php?cliente=<?= (int) $c['id'] ?>&estado=todos" class="btn btn-sm"><?= icon('ticket') ?> Bonos</a><?php endif; ?></div>
   <form method="post" class="form">
     <?= csrfField() ?>
     <div class="field">
@@ -112,6 +128,22 @@ require __DIR__ . '/../templates/header.php';
       <textarea id="notas" name="notas" rows="3"><?= e($c['notas']) ?></textarea>
     </div>
     <?php if (isAdmin()): ?>
+      <div class="grid-2">
+        <div class="field">
+          <label for="tipo_habitual">Tipo habitual al fichar</label>
+          <select id="tipo_habitual" name="tipo_habitual">
+            <option value="">Automático (bono si tiene, si no facturable)</option>
+            <?php foreach (TIPOS_FICHAJE as $k => $nombre): ?>
+              <option value="<?= e($k) ?>" <?= $c['tipo_habitual'] === $k ? 'selected' : '' ?>><?= e($nombre) ?></option>
+            <?php endforeach; ?>
+          </select>
+        </div>
+        <div class="field">
+          <label for="cuota_mensual">Cuota mensual <span class="muted">(tarifa plana)</span></label>
+          <div class="input-suffix"><input id="cuota_mensual" name="cuota_mensual" value="<?= e(decimalInput($c['cuota_mensual'])) ?>" inputmode="decimal" placeholder="0,00"><span>€</span></div>
+          <?php if (isset($errores['cuota_mensual'])): ?><small class="error"><?= e($errores['cuota_mensual']) ?></small><?php endif; ?>
+        </div>
+      </div>
       <label class="switch"><input type="checkbox" name="activo" value="1" <?= $c['activo'] ? 'checked' : '' ?>><span></span> Activo (aparece en el buscador del temporizador)</label>
     <?php endif; ?>
     <div class="form-actions">

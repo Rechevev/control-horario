@@ -71,8 +71,9 @@ document.addEventListener('DOMContentLoaded', () => {
     const input = document.getElementById('coste_hora');
     if (!box || !input) return;
     const coste = parseNum(input.value);
-    box.hidden = coste === null;
-    if (coste === null) return;
+    const tipo = document.querySelector('[data-tipo]')?.value;
+    box.hidden = coste === null || (tipo && tipo !== 'facturable');
+    if (box.hidden) return;
     // Misma regla que el servidor: mínimo, bloques y minutos de cortesía
     const [bloque, minimo, cortesia] = (box.dataset.tarifa || '30,30,5').split(',').map(Number);
     const fact = seconds <= 0 ? 0 : Math.max(minimo * 60, Math.ceil(Math.max(0, seconds - cortesia * 60) / (bloque * 60)) * bloque * 60);
@@ -214,8 +215,22 @@ document.addEventListener('DOMContentLoaded', () => {
       } catch { /* sin conexión: se podrá escribir el proyecto igualmente */ }
     }
 
+    // Tipo de intervención: al elegir cliente se propone el suyo (y su saldo de bono)
+    const tipo = form.querySelector('[data-tipo]');
+    const saldo = form.querySelector('[data-saldo]');
+    const paintTipo = () => form.querySelectorAll('[data-tipos]').forEach(el => {
+      el.hidden = tipo.value !== '' && !el.dataset.tipos.split(' ').includes(tipo.value);
+    });
+    tipo?.addEventListener('change', paintTipo);
+
     cRoot.addEventListener('combo:change', async e => {
       const it = e.detail;
+      if (tipo) {
+        tipo.value = it.tipo || 'facturable';
+        saldo.textContent = it.saldo || '';
+        saldo.hidden = !it.saldo;
+        paintTipo();
+      }
       proyectos.set('', '');
       showTotal(null);
       await loadProjects(it.nuevo ? null : it.id);
@@ -265,7 +280,7 @@ document.addEventListener('DOMContentLoaded', () => {
 
     // Escribir el nombre del cliente/proyecto NO guarda (crearía clientes a medias):
     // solo se guarda al elegir una opción del buscador.
-    form.querySelectorAll('textarea, #coste_hora, input[type=checkbox]').forEach(el => el.addEventListener('input', changed));
+    form.querySelectorAll('textarea, #coste_hora, input[type=checkbox], [data-tipo]').forEach(el => el.addEventListener('input', changed));
     form.querySelectorAll('input[type=checkbox]').forEach(el => el.addEventListener('change', changed));
     combos.forEach(c => c.addEventListener('combo:change', changed));
     form.addEventListener('submit', () => { pending = false; });
@@ -308,6 +323,24 @@ document.addEventListener('DOMContentLoaded', () => {
     boxes.forEach(b => b.addEventListener('change', update));
   }
 
+  // ------------------------- Cierre: muestra solo lo que aplica al tipo elegido
+  // Los campos ocultos se desactivan: no se envían ni bloquean la validación.
+  function setupCierre() {
+    const form = document.getElementById('cierre-form');
+    if (!form) return;
+    const paint = () => {
+      const tipo = form.querySelector('input[name=tipo]:checked')?.value;
+      const decision = form.querySelector('input[name=decision]:checked')?.value;
+      form.querySelectorAll('[data-panel]').forEach(p => {
+        const on = p.dataset.panel.split(' ').includes(tipo) && (tipo !== 'bono' || !p.dataset.decision || p.dataset.decision === decision);
+        p.hidden = !on;
+        p.disabled = !on;
+      });
+    };
+    form.addEventListener('change', paint);
+    paint();
+  }
+
   // ------------------------------------------------- Nombre del archivo subido
   function setupFileInputs() {
     document.querySelectorAll('[data-file-name]').forEach(inp => inp.addEventListener('change', () => {
@@ -319,8 +352,11 @@ document.addEventListener('DOMContentLoaded', () => {
   document.addEventListener('DOMContentLoaded', () => {
     startClocks();
     setupTimerForm();
+    document.querySelectorAll('[data-combo-form] [data-combo]').forEach(r => new Combo(r));
     setupConexion();
     setupBulk();
+    setupCierre();
     setupFileInputs();
+    document.querySelector('[data-print]')?.addEventListener('click', () => window.print());
   });
 })();

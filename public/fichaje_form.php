@@ -8,7 +8,7 @@ requireLogin();
 $editar = isset($_GET['id']);
 $f = $editar
     ? requireOwned('fichajes', $_GET['id'])          // 404 si no es suyo
-    : ['cliente_id' => null, 'proyecto_id' => null, 'descripcion' => '', 'coste_hora' => null, 'facturado' => 0,
+    : ['cliente_id' => null, 'proyecto_id' => null, 'descripcion' => '', 'coste_hora' => null, 'facturado' => 0, 'tipo' => '',
        'inicio' => date('Y-m-d H:00:00', strtotime('-1 hour')), 'fin' => date('Y-m-d H:00:00'), 'usuario_id' => currentUserId()];
 
 $cli = $f['cliente_id'] ? cliente((int) $f['cliente_id']) : null;
@@ -24,12 +24,13 @@ $v = [
     'coste_hora'      => decimalInput($f['coste_hora']),
     'descripcion'     => $f['descripcion'] ?? '',
     'facturado'       => (bool) $f['facturado'],
+    'tipo'            => $f['tipo'],
 ];
 $enMarcha = $editar && $f['fin'] === null;
 $errores = [];
 
 if (isPost()) {
-    foreach (['cliente_id', 'cliente_nombre', 'proyecto_id', 'proyecto_nombre', 'inicio', 'fin', 'coste_hora', 'descripcion'] as $k) {
+    foreach (['cliente_id', 'cliente_nombre', 'proyecto_id', 'proyecto_nombre', 'inicio', 'fin', 'coste_hora', 'descripcion', 'tipo'] as $k) {
         $v[$k] = input($k);
     }
     $v['facturado'] = isset($_POST['facturado']);
@@ -68,32 +69,43 @@ if (isPost()) {
             $coste = $t !== null ? (float) $t : null;
         }
         completarTarifaProyecto($proyectoId, $coste);
+        $tipo = tipoPost($clienteId);
+        $facturado = facturadoSegunTipo($tipo, $v['facturado'], $editar ? $f : null);
         $datos = [
-            ':u' => $v['usuario_id'], ':c' => $clienteId, ':p' => $proyectoId, ':d' => $v['descripcion'] ?: null,
-            ':i' => $inicio, ':fin' => $fin, ':ch' => $coste, ':fa' => $v['facturado'] ? 1 : 0, ':fa2' => $v['facturado'] ? 1 : 0,
+            ':t' => $tipo, ':u' => $v['usuario_id'], ':c' => $clienteId, ':p' => $proyectoId, ':d' => $v['descripcion'] ?: null,
+            ':i' => $inicio, ':fin' => $fin, ':ch' => $coste, ':fa' => $facturado, ':fa2' => $facturado,
         ];
         if ($editar) {
             [$guard, $gp] = writeGuard();
             query(
-                "UPDATE fichajes SET usuario_id = :u, cliente_id = :c, proyecto_id = :p, descripcion = :d, inicio = :i, fin = :fin,
+                "UPDATE fichajes SET exceso_aparte = IF(tipo = :t0 AND cliente_id = :c0, exceso_aparte, 0), tipo = :t,
+                        usuario_id = :u, cliente_id = :c, proyecto_id = :p, descripcion = :d, inicio = :i, fin = :fin,
                         coste_hora = :ch, facturado = :fa, facturado_en = IF(:fa2 = 1, COALESCE(facturado_en, CURDATE()), NULL)
                   WHERE id = :id $guard",
-                $datos + [':id' => $f['id']] + $gp
+                $datos + [':id' => $f['id'], ':t0' => $tipo, ':c0' => $clienteId] + $gp
             );
+            $id = (int) $f['id'];
             flash('success', 'Fichaje actualizado.');
         } else {
             query(
-                'INSERT INTO fichajes (usuario_id, cliente_id, proyecto_id, descripcion, inicio, fin, coste_hora, facturado, facturado_en)
-                 VALUES (:u, :c, :p, :d, :i, :fin, :ch, :fa, IF(:fa2 = 1, CURDATE(), NULL))',
+                'INSERT INTO fichajes (usuario_id, cliente_id, proyecto_id, tipo, descripcion, inicio, fin, coste_hora, facturado, facturado_en)
+                 VALUES (:u, :c, :p, :t, :d, :i, :fin, :ch, :fa, IF(:fa2 = 1, CURDATE(), NULL))',
                 $datos
             );
+            $id = (int) db()->lastInsertId();
             flash('success', 'Fichaje añadido.');
+        }
+        $falta = repartirEnBonos($id);
+        if ($falta > 0 && !query('SELECT facturado OR exceso_aparte FROM fichajes WHERE id = :id', [':id' => $id])->fetchColumn()) {
+            redirect("fichaje_cierre.php?id=$id&volver=fichajes.php");      // no cabe en el bono: hay que decidir
         }
         redirect('fichajes.php');
     }
 }
 
 $total = $pro ? totalProyecto((int) $pro['id']) : null;
+$cobroSel = (int) $v['cliente_id'] ? cobroCliente((int) $v['cliente_id']) : [];
+$tipoSel = isset(TIPOS_FICHAJE[$v['tipo']]) ? $v['tipo'] : '';
 $pageTitle = $editar ? 'Editar fichaje' : 'Añadir fichaje a mano';
 require __DIR__ . '/../templates/header.php';
 ?>
@@ -152,8 +164,10 @@ require __DIR__ . '/../templates/header.php';
       </div>
     </div>
 
+    <?php require __DIR__ . '/../templates/campo_tipo.php'; ?>
+
     <div class="grid-2">
-      <div class="field">
+      <div class="field" data-tipos="facturable bono" <?= in_array($tipoSel, ['', 'facturable', 'bono'], true) ? '' : 'hidden' ?>>
         <label for="coste_hora">Coste por hora <span class="muted">(opcional)</span></label>
         <div class="input-suffix">
           <input id="coste_hora" name="coste_hora" value="<?= e($v['coste_hora']) ?>" inputmode="decimal" placeholder="0,00">
@@ -161,7 +175,7 @@ require __DIR__ . '/../templates/header.php';
         </div>
         <?php if (isset($errores['coste_hora'])): ?><small class="error"><?= e($errores['coste_hora']) ?></small><?php endif; ?>
       </div>
-      <div class="field field-switch">
+      <div class="field field-switch" data-tipos="facturable" <?= in_array($tipoSel, ['', 'facturable'], true) ? '' : 'hidden' ?>>
         <label class="switch">
           <input type="checkbox" name="facturado" value="1" <?= $v['facturado'] ? 'checked' : '' ?>>
           <span></span> Facturado

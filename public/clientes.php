@@ -32,7 +32,9 @@ $offset       = ($pagina - 1) * $porPag;
 [$own, $ownParams] = ownerScope('f');
 $seg = sqlSegundos('f');
 $clientes = query(
-    "SELECT c.*, COALESCE(h.segundos, 0) AS segundos, h.ultimo,
+    "SELECT c.*, " . sqlTipoSugerido('c') . " AS tipo_sugerido, " . sqlSaldoCliente('c') . " AS saldo,
+            (SELECT COUNT(*) FROM bonos n WHERE n.cliente_id = c.id AND n.activo = 1) AS bonos,
+            COALESCE(h.segundos, 0) AS segundos, h.ultimo,
             (SELECT COUNT(*) FROM proyectos p WHERE p.cliente_id = c.id AND p.activo = 1) AS proyectos
        FROM clientes c
   LEFT JOIN (SELECT f.cliente_id, SUM($seg) AS segundos, MAX(f.inicio) AS ultimo
@@ -90,6 +92,8 @@ require __DIR__ . '/../templates/header.php';
           <td>
             <strong><?= e($c['nombre']) ?></strong>
             <?php if (!$c['activo']): ?><span class="badge">inactivo</span><?php endif; ?>
+            <?php if ($c['tipo_sugerido'] === 'tarifa_plana'): ?><?= badgeTipo('tarifa_plana') ?><?php endif; ?>
+            <?php if ($c['bonos'] > 0): ?><a class="badge badge-primary" href="bonos.php?cliente=<?= (int) $c['id'] ?>&estado=todos"><?= $c['saldo'] > 0 ? 'Bono: ' . e(horasMin($c['saldo'])) : 'Bono agotado' ?></a><?php endif; ?>
             <?php if ($c['nif']): ?><div class="muted small"><?= e($c['nif']) ?></div><?php endif; ?>
           </td>
           <td class="small">

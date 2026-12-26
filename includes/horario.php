@@ -63,12 +63,6 @@ function sqlFacturable(string $segExpr): string
     return "IF(($segExpr) <= 0, 0, GREATEST($m, CEIL(GREATEST(0, ($segExpr) - $c) / $b) * $b))";
 }
 
-/** Importe de un fichaje: horas facturables × coste/hora (null si no tiene tarifa). */
-function importeFichaje(int|float|null $seg, int|float|string|null $costeHora): ?float
-{
-    return ($costeHora === null || $costeHora === '') ? null : segundosFacturables($seg) / 3600 * (float) $costeHora;
-}
-
 /** 3725 => "01:02:05" */
 function hms(int $seg): string
 {
@@ -260,6 +254,7 @@ function filtrosFichajes(): array
         'q'         => trim((string) ($_GET['q'] ?? '')),
         'cliente'   => intParam($_GET, 'cliente'),
         'facturado' => in_array($_GET['facturado'] ?? '', ['si', 'no'], true) ? $_GET['facturado'] : '',
+        'tipo'      => is_string($_GET['tipo'] ?? null) && isset(TIPOS_FICHAJE[$_GET['tipo']]) ? $_GET['tipo'] : '',
     ];
     if (isset($_GET['desde']) && $_GET['desde'] === '') {
         $filtros['desde'] = null;            // "desde" vacío a propósito = sin límite
@@ -276,9 +271,13 @@ function filtrosFichajes(): array
         $where .= ' AND f.cliente_id = :cliente';
         $params[':cliente'] = $filtros['cliente'];
     }
-    if ($filtros['facturado'] !== '') {
-        $where .= ' AND f.facturado = :facturado';
+    if ($filtros['facturado'] !== '') {          // garantías, tarifas planas y bonos no están pendientes
+        $where .= ' AND f.facturado = :facturado AND ' . sqlEsFacturable('f');
         $params[':facturado'] = $filtros['facturado'] === 'si' ? 1 : 0;
+    }
+    if ($filtros['tipo'] !== '') {
+        $where .= ' AND f.tipo = :tipo';
+        $params[':tipo'] = $filtros['tipo'];
     }
     if ($filtros['q'] !== '') {
         $like = '%' . addcslashes($filtros['q'], '%_\\') . '%';

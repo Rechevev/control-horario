@@ -386,3 +386,81 @@ input:disabled { background: var(--surface-2); color: var(--muted); }
   .inline-add { flex-wrap: wrap; }
   .timer-actions .btn-lg { flex: 1; }
 }
+
+/* =========================================================================
+   Tipos de intervención, bonos y albaranes
+   ========================================================================= */
+[hidden] { display: none !important; }
+.badge-garantia { background: var(--warning-soft); color: var(--warning); border-color: transparent; }
+.badge-plana { background: var(--success-soft); color: var(--success); border-color: transparent; }
+.cobro { display: flex; flex-direction: column; align-items: flex-start; gap: 4px; }
+.cobro form { margin: 0; }
+.link-aviso { font-size: 12px; font-weight: 600; color: var(--warning); }
+.stat-body .desglose { margin-top: 2px; }
+
+/* Cierre de la intervención */
+.cierre-resumen { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 14px 24px; align-items: center; padding-bottom: 16px; border-bottom: 1px solid var(--border); margin-bottom: 18px; }
+.cierre-resumen h2 { font-size: 20px; letter-spacing: -.01em; }
+.cierre-horas { display: flex; gap: 24px; }
+.cierre-horas div { display: flex; flex-direction: column; text-align: right; }
+.cierre-horas strong { font-size: 22px; letter-spacing: -.02em; font-variant-numeric: tabular-nums; }
+.cierre-form fieldset { border: 0; padding: 0; margin: 0; min-width: 0; }
+.cierre-form legend { padding: 0; margin-bottom: 10px; font-weight: 600; }
+.opciones { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+.opcion { display: flex; gap: 12px; align-items: flex-start; padding: 13px 14px; border: 1px solid var(--border); border-radius: 11px; cursor: pointer; transition: border-color .15s, background .15s; }
+.opcion:hover { border-color: color-mix(in srgb, var(--primary) 45%, var(--border)); }
+.opcion:has(input:checked) { border-color: var(--primary); background: var(--primary-soft); box-shadow: 0 0 0 1px var(--primary); }
+.opcion:has(input:focus-visible) { outline: 3px solid color-mix(in srgb, var(--primary) 35%, transparent); outline-offset: 1px; }
+.opcion input { width: 17px; height: 17px; margin: 3px 0 0; flex: none; accent-color: var(--primary); }
+.opcion span { display: flex; flex-direction: column; }
+.opcion small { color: var(--muted); }
+.panel-bono { padding: 16px !important; border-radius: 11px; background: var(--surface-2); border: 1px solid var(--border) !important; }
+.reparto { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; }
+.reparto li { display: flex; justify-content: space-between; gap: 12px; font-size: 14px; }
+.reparto .falta { color: var(--warning); font-weight: 600; padding-top: 6px; border-top: 1px dashed var(--border); }
+.pregunta { margin: 16px 0 10px; font-weight: 600; }
+.panel-campo { margin-top: 14px !important; max-width: 220px; }
+
+/* Bonos */
+.saldo { display: flex; flex-direction: column; gap: 5px; min-width: 150px; }
+.saldo .bar { border: 1px solid var(--border); }
+.saldo .bar span.bajo { background: var(--warning); }
+.saldo .bar span.agotado { background: var(--muted); }
+.saldo-grande { display: grid; grid-template-columns: repeat(3, 1fr); gap: 14px; margin-bottom: 14px; }
+.saldo-grande div { display: flex; flex-direction: column; }
+.saldo-grande strong { font-size: 24px; letter-spacing: -.02em; }
+.table tfoot td { font-weight: 650; border-top: 2px solid var(--border); border-bottom: 0; }
+.parte-desc { white-space: pre-line; max-width: 460px; }
+
+/* Documento imprimible (albarán y parte de tarifa plana) */
+.documento { max-width: 820px; padding: 40px; }
+.doc-cab { display: flex; justify-content: space-between; gap: 24px; padding-bottom: 22px; border-bottom: 3px solid var(--primary); margin-bottom: 24px; }
+.doc-cab h2 { font-size: 26px; letter-spacing: -.02em; }
+.doc-cab .right strong { display: block; font-size: 18px; }
+.doc-emisor { white-space: pre-line; }
+.doc-cliente { margin-bottom: 26px; }
+.doc-cliente strong { display: block; font-size: 17px; }
+.documento .table-wrap { margin: 0; }
+.doc-firma { margin: 60px 0 0 auto; width: 260px; padding-top: 8px; border-top: 1px solid var(--muted); text-align: center; font-size: 13px; color: var(--muted); }
+
+@media (max-width: 700px) {
+  .opciones, .saldo-grande { grid-template-columns: 1fr; }
+  .cierre-horas div { text-align: left; }
+  .documento { padding: 20px; }
+}
+@media print {
+  :root { --bg: #fff; --surface: #fff; --surface-2: #f6f7f9; --border: #d8dbe0; --text: #111827; --muted: #555; }
+  .sidebar, .topbar, .footer, .alert, .viewing-banner, .no-print { display: none !important; }
+  .content { padding: 0; max-width: none; }
+  .card { border: 0; box-shadow: none; padding: 0; }
+  .documento { max-width: none; }
+  .table-wrap { overflow: visible; }
+  tr { break-inside: avoid; }
+}
+.badge, .badge-btn { white-space: nowrap; }
+.stat-icon { flex: none; }
+@media screen {
+  .stats-anchas { grid-template-columns: repeat(auto-fit, minmax(270px, 1fr)); }
+  .table-densa th, .table-densa td { padding-left: 10px; padding-right: 10px; }
+  .table-densa th:first-child, .table-densa td:first-child { padding-left: 20px; }
+}

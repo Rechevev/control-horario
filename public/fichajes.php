@@ -9,14 +9,18 @@ requireLogin();
 [$where, $params, $flt] = filtrosFichajes();
 $seg = sqlSegundos('f');
 $fac = sqlFacturable($seg);
+$aFac = sqlAFacturar('f');
 
 $tot = query(
     "SELECT COUNT(*) AS n,
             COALESCE(SUM($seg), 0) AS segundos,
-            COALESCE(SUM($fac), 0) AS seg_fact,
-            COALESCE(SUM($fac / 3600 * f.coste_hora), 0) AS importe,
-            COALESCE(SUM(IF(f.facturado = 0, $fac, 0)), 0) AS seg_pend,
-            COALESCE(SUM(IF(f.facturado = 0, $fac / 3600 * f.coste_hora, 0)), 0) AS imp_pend
+            COALESCE(SUM(IF(f.tipo = 'garantia', $fac, 0)), 0) AS seg_garantia,
+            COALESCE(SUM(IF(f.tipo = 'tarifa_plana', $fac, 0)), 0) AS seg_plana,
+            COALESCE(SUM(" . sqlMinutosBono('f') . "), 0) * 60 AS seg_bono,
+            COALESCE(SUM($aFac), 0) AS seg_fact,
+            COALESCE(SUM($aFac / 3600 * f.coste_hora), 0) AS importe,
+            COALESCE(SUM(IF(f.facturado = 0, $aFac, 0)), 0) AS seg_pend,
+            COALESCE(SUM(IF(f.facturado = 0, $aFac / 3600 * f.coste_hora, 0)), 0) AS imp_pend
      " . SQL_FICHAJES_FROM . " WHERE $where",
     $params
 )->fetch();
@@ -28,8 +32,9 @@ $pagina       = min(intParam($_GET, 'pagina') ?? 1, $totalPaginas);
 $offset       = ($pagina - 1) * $porPag;
 
 $filas = query(
-    "SELECT f.id, f.inicio, f.fin, f.descripcion, f.coste_hora, f.facturado,
+    "SELECT f.id, f.inicio, f.fin, f.descripcion, f.coste_hora, f.facturado, f.tipo, f.exceso_aparte,
             c.nombre AS cliente, p.nombre AS proyecto, u.nombre AS propietario,
+            " . sqlMinutosBono('f') . " AS min_bono,
             $seg AS segundos
      " . SQL_FICHAJES_FROM . "
       WHERE $where
@@ -45,10 +50,16 @@ $volver = urlWith([]);
 $pageTitle = 'Fichajes';
 require __DIR__ . '/../templates/header.php';
 ?>
-<section class="stats">
+<section class="stats stats-anchas">
   <div class="stat">
     <span class="stat-icon"><?= icon('clock') ?></span>
-    <span class="stat-body"><small>Horas en el periodo</small><strong><?= e(duracion($tot['segundos'])) ?></strong><small>Facturables: <?= e(horasDecimal($tot['seg_fact'])) ?> h</small></span>
+    <span class="stat-body"><small>Horas en el periodo</small><strong><?= e(duracion($tot['segundos'])) ?></strong>
+      <small class="desglose"><?= e(implode(' · ', array_filter([
+          horasMin($tot['seg_fact'] / 60) . ' a facturar',
+          $tot['seg_bono'] > 0 ? horasMin($tot['seg_bono'] / 60) . ' de bono' : '',
+          $tot['seg_plana'] > 0 ? horasMin($tot['seg_plana'] / 60) . ' en tarifa plana' : '',
+          $tot['seg_garantia'] > 0 ? horasMin($tot['seg_garantia'] / 60) . ' en garantía' : '',
+      ]))) ?></small></span>
   </div>
   <div class="stat">
     <span class="stat-icon ok"><?= icon('euro') ?></span>
@@ -70,6 +81,13 @@ require __DIR__ . '/../templates/header.php';
         <option value="">Todos</option>
         <option value="no" <?= $flt['facturado'] === 'no' ? 'selected' : '' ?>>Pendientes</option>
         <option value="si" <?= $flt['facturado'] === 'si' ? 'selected' : '' ?>>Facturados</option>
+      </select>
+    </div>
+    <div class="field">
+      <label for="tipo">Tipo</label>
+      <select id="tipo" name="tipo">
+        <option value="">Todos</option>
+        <?php foreach (TIPOS_FICHAJE as $k => $nombre): ?><option value="<?= e($k) ?>" <?= $flt['tipo'] === $k ? 'selected' : '' ?>><?= e($nombre) ?></option><?php endforeach; ?>
       </select>
     </div>
     <div class="field grow"><label for="q">Buscar</label><input type="search" id="q" name="q" value="<?= e($flt['q']) ?>" placeholder="Cliente, proyecto o descripción…"></div>
@@ -115,7 +133,7 @@ require __DIR__ . '/../templates/header.php';
     </div>
   </form>
   <div class="table-wrap">
-    <table class="table">
+    <table class="table table-densa">
       <thead>
         <tr>
           <th class="check-col"><input type="checkbox" data-check-all aria-label="Seleccionar todos"></th>
@@ -123,9 +141,9 @@ require __DIR__ . '/../templates/header.php';
           <th>Cliente / proyecto</th>
           <?php if ($verPropietario): ?><th>Usuario</th><?php endif; ?>
           <th class="right">Duración</th>
-          <th class="right" title="Mínimo <?= TARIFA_MINIMO_MIN ?> min, bloques de <?= TARIFA_BLOQUE_MIN ?> min y <?= TARIFA_CORTESIA_MIN ?> min de cortesía">Facturable</th>
+          <th class="right" title="Mínimo <?= TARIFA_MINIMO_MIN ?> min, bloques de <?= TARIFA_BLOQUE_MIN ?> min y <?= TARIFA_CORTESIA_MIN ?> min de cortesía">Contabiliza</th>
           <th class="right">Importe</th>
-          <th>Facturado</th>
+          <th>Cobro</th>
           <th class="right">Acciones</th>
         </tr>
       </thead>
@@ -146,8 +164,12 @@ require __DIR__ . '/../templates/header.php';
           <?php endif; ?>
           <td class="right nowrap"><?= e(duracion($r['segundos'])) ?></td>
           <td class="right nowrap"><strong><?= e(horasDecimal(segundosFacturables($r['segundos']))) ?> h</strong></td>
-          <td class="right nowrap"><?= ($imp = importeFichaje($r['segundos'], $r['coste_hora'])) !== null ? e(dinero($imp)) : '<span class="muted">—</span>' ?></td>
-          <td>
+          <td class="right nowrap"><?= ($imp = importeAFacturar($r)) !== null ? e(dinero($imp)) : '<span class="muted">—</span>' ?></td>
+          <td><div class="cobro">
+            <?php if ($r['tipo'] !== 'facturable'): ?><?= badgeTipo($r['tipo']) ?><?php endif; ?>
+            <?php $extra = segundosAFacturar($r); if ($r['tipo'] === 'bono' && $extra > 0 && !$r['exceso_aparte'] && !$r['facturado']): ?>
+              <a class="link-aviso" href="fichaje_cierre.php?<?= e(http_build_query(['id' => $r['id'], 'volver' => $volver])) ?>">Faltan <?= e(horasMin($extra / 60)) ?> de bono</a>
+            <?php elseif ($r['tipo'] === 'facturable' || $extra > 0): ?>
             <form method="post" action="fichaje_accion.php">
               <?= csrfField() ?>
               <input type="hidden" name="accion" value="facturado">
@@ -155,9 +177,10 @@ require __DIR__ . '/../templates/header.php';
               <input type="hidden" name="valor" value="<?= $r['facturado'] ? '0' : '1' ?>">
               <input type="hidden" name="volver" value="<?= e($volver) ?>">
               <button class="badge-btn <?= $r['facturado'] ? 'badge-success' : 'badge-warning' ?>" title="Cambiar">
-                <?= $r['facturado'] ? icon('check') . 'Sí' : 'Pendiente' ?>
+                <?= $r['facturado'] ? icon('check') . 'Facturado' : 'Pendiente' ?><?= $r['tipo'] === 'bono' ? ' ' . e(horasMin($extra / 60)) : '' ?>
               </button>
             </form>
+            <?php endif; ?></div>
           </td>
           <td class="right actions">
             <?php if ($activo): ?>

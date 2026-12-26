@@ -9,12 +9,12 @@ requireLogin();
 [$where, $params, $flt] = filtrosFichajes();
 $seg = sqlSegundos('f');
 
-$st = query(
-    "SELECT f.id, f.inicio, f.fin, f.descripcion, f.coste_hora, f.facturado, f.facturado_en,
+$filas = query(
+    "SELECT f.id, f.inicio, f.fin, f.descripcion, f.coste_hora, f.facturado, f.facturado_en, f.tipo, " . sqlMinutosBono('f') . " AS min_bono,
             c.nombre AS cliente, c.nif, p.nombre AS proyecto, u.nombre AS usuario, $seg AS segundos
      " . SQL_FICHAJES_FROM . " WHERE $where ORDER BY f.inicio",
     $params
-);
+)->fetchAll();
 
 $nombre = 'fichajes_' . ($flt['desde'] ?? 'inicio') . '_' . ($flt['hasta'] ?? date('Y-m-d')) . '.csv';
 header('Content-Type: text/csv; charset=utf-8');
@@ -24,17 +24,19 @@ header('Cache-Control: no-store');
 $out = fopen('php://output', 'w');
 fwrite($out, "\xEF\xBB\xBF");   // BOM para que Excel detecte UTF-8
 $fila = fn (array $c) => fputcsv($out, $c, ';', '"', '');
-$fila(['ID', 'Usuario', 'Cliente', 'NIF', 'Proyecto', 'Fecha', 'Inicio', 'Fin', 'Horas reales', 'Duración', 'Horas facturables', 'Coste/hora', 'Importe', 'Facturado', 'Fecha factura', 'Trabajo realizado']);
-while ($r = $st->fetch()) {
-    $importe = importeFichaje($r['segundos'], $r['coste_hora']);
+$fila(['ID', 'Usuario', 'Cliente', 'NIF', 'Proyecto', 'Fecha', 'Inicio', 'Fin', 'Horas reales', 'Duración', 'Horas facturables', 'Coste/hora', 'Importe', 'Facturado', 'Fecha factura', 'Trabajo realizado', 'Tipo', 'Horas de bono', 'Horas a facturar', 'Bonos']);
+foreach ($filas as $r) {
+    $importe = importeAFacturar($r);
     $fila([
         $r['id'], $r['usuario'], $r['cliente'], $r['nif'], $r['proyecto'],
         fecha($r['inicio'], 'd/m/Y'), fecha($r['inicio'], 'H:i'), $r['fin'] ? fecha($r['fin'], 'H:i') : 'en marcha',
         horasDecimal($r['segundos']), hms((int) $r['segundos']), horasDecimal(segundosFacturables($r['segundos'])),
         $r['coste_hora'] !== null ? number_format((float) $r['coste_hora'], 2, ',', '') : '',
         $importe !== null ? number_format($importe, 2, ',', '') : '',
-        $r['facturado'] ? 'Sí' : 'No', $r['facturado_en'] ? fecha($r['facturado_en'], 'd/m/Y') : '',
+        segundosAFacturar($r) === 0 ? 'No procede' : ($r['facturado'] ? 'Sí' : 'No'), $r['facturado_en'] ? fecha($r['facturado_en'], 'd/m/Y') : '',
         $r['descripcion'],
+        TIPOS_FICHAJE[$r['tipo']], horasDecimal($r['min_bono'] * 60), horasDecimal(segundosAFacturar($r)),
+        $r['min_bono'] > 0 ? implode(' + ', array_column(consumosDeFichaje((int) $r['id']), 'codigo')) : '',
     ]);
 }
 fclose($out);

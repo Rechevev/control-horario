@@ -3,7 +3,7 @@ require __DIR__ . '/../includes/bootstrap.php';
 $usuario = requireLogin();
 
 $seg = sqlSegundos('f');
-$fac = sqlFacturable($seg);
+$fac = sqlAFacturar('f');
 [$where, $params] = ownerScope('f');
 
 $lunes = date('Y-m-d', strtotime('monday this week'));
@@ -18,6 +18,7 @@ $res = query(
 )->fetch();
 
 $activos = temporizadoresActivos((int) $usuario['id']);
+$albPend = query('SELECT COUNT(*) AS n, COALESCE(SUM(importe), 0) AS importe FROM albaranes WHERE facturado = 0')->fetch();
 
 // Clientes con más horas este mes (según la propiedad)
 $topClientes = query(
@@ -72,6 +73,12 @@ require __DIR__ . '/../templates/header.php';
     <span class="stat-icon warn"><?= icon('euro') ?></span>
     <span class="stat-body"><small>Pendiente de facturar</small><strong><?= e(dinero($res['pendiente'])) ?></strong></span>
   </a>
+  <?php if ($albPend['n'] > 0): ?>
+  <a class="stat" href="albaranes.php?estado=pendientes">
+    <span class="stat-icon warn"><?= icon('file') ?></span>
+    <span class="stat-body"><small>Albaranes sin facturar</small><strong><?= (int) $albPend['n'] ?></strong><small><?= e(dinero($albPend['importe'])) ?></small></span>
+  </a>
+  <?php endif; ?>
 </section>
 
 <div class="grid-2">

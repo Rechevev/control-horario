@@ -28,8 +28,13 @@ $__selector = empty($sinSelector);
       <a href="index.php" class="<?= navActive('index.php') ?>"><?= icon('home') ?>Inicio</a>
       <a href="temporizador.php" class="<?= navActive('temporizador.php') ?>"><?= icon('clock') ?>Temporizador
         <?php if (($__activos = count(temporizadoresActivos((int) $__u['id']))) > 0): ?><small class="tag tag-live" title="Temporizadores en marcha"><?= $__activos ?></small><?php endif; ?></a>
-      <a href="fichajes.php" class="<?= navActive('fichajes.php', 'fichaje_form.php') ?>"><?= icon('list') ?>Fichajes</a>
+      <a href="fichajes.php" class="<?= navActive('fichajes.php', 'fichaje_form.php', 'fichaje_cierre.php') ?>"><?= icon('list') ?>Fichajes</a>
       <a href="clientes.php" class="<?= navActive('clientes.php', 'cliente_form.php', 'proyecto_form.php') ?>"><?= icon('building') ?>Clientes</a>
+
+      <span class="nav-section">Contratos</span>
+      <a href="bonos.php" class="<?= navActive('bonos.php', 'bono.php', 'bono_form.php') ?>"><?= icon('ticket') ?>Bonos de horas</a>
+      <a href="tarifas_planas.php" class="<?= navActive('tarifas_planas.php') ?>"><?= icon('repeat') ?>Tarifas planas</a>
+      <a href="albaranes.php" class="<?= navActive('albaranes.php', 'albaran.php') ?>"><?= icon('file') ?>Albaranes</a>
 
       <?php if (isAdmin()): ?>
         <span class="nav-section">Administración</span>
@@ -71,8 +76,8 @@ $__selector = empty($sinSelector);
     <?php endif; ?>
 
     <main class="content">
-      <?php foreach (takeFlashes() as [$tipo, $msg]): ?>
-        <div class="alert alert-<?= e($tipo) ?>" data-dismissable><?= e($msg) ?><button class="alert-close" aria-label="Cerrar">&times;</button></div>
+      <?php foreach (takeFlashes() as [$__tipo, $__msg]): ?>
+        <div class="alert alert-<?= e($__tipo) ?>" data-dismissable><?= e($__msg) ?><button class="alert-close" aria-label="Cerrar">&times;</button></div>
       <?php endforeach; ?>
 <?php else: ?>
 <div class="auth-wrap">

@@ -25,6 +25,12 @@ function input(string $clave, string $porDefecto = ''): string
     return is_string($v) ? trim($v) : $porDefecto;
 }
 
+/** Página local indicada en "volver" (nunca una URL externa) o la de por defecto. */
+function destinoVolver(mixed $v, string $porDefecto): string
+{
+    return is_string($v) && preg_match('/^[a-z_]+\.php(\?[^\s]*)?$/D', $v) ? $v : $porDefecto;
+}
+
 /** Entero positivo de un array ($_GET/$_POST) o null. */
 function intParam(array $origen, string $clave): ?int
 {
@@ -123,6 +129,9 @@ function icon(string $nombre): string
         'euro'   => '<path d="M17 6.5A7 7 0 1 0 17 17.5M4 10h9M4 14h9"/>',
         'repeat' => '<path d="M17 2l3 3-3 3M4 11V9a4 4 0 0 1 4-4h12M7 22l-3-3 3-3M20 13v2a4 4 0 0 1-4 4H4"/>',
         'save'   => '<path d="M5 3h11l5 5v12a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1z"/><path d="M7 3v6h9M7 21v-7h10v7"/>',
+        'ticket' => '<path d="M3 8a1 1 0 0 1 1-1h16a1 1 0 0 1 1 1v2a2 2 0 0 0 0 4v2a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1v-2a2 2 0 0 0 0-4z"/><path d="M14 7v10" stroke-dasharray="2 2.5"/>',
+        'file'   => '<path d="M6 3h8l5 5v12a1 1 0 0 1-1 1H6a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1z"/><path d="M14 3v5h5M9 13h6M9 17h6"/>',
+        'print'  => '<path d="M7 8V3h10v5M7 17H4a1 1 0 0 1-1-1V9a1 1 0 0 1 1-1h16a1 1 0 0 1 1 1v7a1 1 0 0 1-1 1h-3"/><path d="M7 14h10v7H7z"/>',
         'lock'   => '<rect x="4" y="10" width="16" height="11" rx="2"/><path d="M8 10V7a4 4 0 0 1 8 0v3"/>',
     ];
     $p = $iconos[$nombre] ?? '';

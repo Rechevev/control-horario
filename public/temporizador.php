@@ -42,6 +42,7 @@ if ($enMarcha) {
         'proyecto_nombre' => $pro['nombre'] ?? '',
         'coste_hora'      => decimalInput($f['coste_hora']),
         'descripcion'     => $f['descripcion'] ?? '',
+        'tipo'            => $f['tipo'],
         'facturado'       => (bool) $f['facturado'],
     ];
     $segundos = max(0, time() - strtotime($f['inicio']));
@@ -58,6 +59,7 @@ if ($enMarcha) {
         'proyecto_nombre' => $prev['proyecto_nombre'] ?? '',
         'coste_hora'      => $prev['coste_hora'] ?? '',
         'descripcion'     => $prev['descripcion'] ?? '',
+        'tipo'            => isset(TIPOS_FICHAJE[$prev['tipo'] ?? '']) ? $prev['tipo'] : '',
         'facturado'       => isset($prev['facturado']),
     ];
     $segundos = 0;
@@ -71,6 +73,11 @@ if ($cx) {
         $form['cliente_id'] = $habitual['id'];
         $form['cliente_nombre'] = $habitual['nombre'];
     }
+}
+$tipoSel  = $form['tipo'];
+$cobroSel = (int) $form['cliente_id'] ? cobroCliente((int) $form['cliente_id']) : [];
+if ($tipoSel === '' && $cobroSel) {
+    $tipoSel = $cobroSel['tipo'];
 }
 $cxFichaje = $enMarcha ? conexionesDeFichaje((int) $f['id']) : ['total' => 0, 'fin' => null];
 $pendientes = conexionesPendientes($uid);
@@ -163,16 +170,18 @@ require __DIR__ . '/../templates/header.php';
         </div>
       </div>
 
+      <?php require __DIR__ . '/../templates/campo_tipo.php'; ?>
+
       <div class="grid-2">
-        <div class="field">
+        <div class="field" data-tipos="facturable bono" <?= in_array($tipoSel, ['', 'facturable', 'bono'], true) ? '' : 'hidden' ?>>
           <label for="coste_hora">Coste por hora <span class="muted">(opcional)</span></label>
           <div class="input-suffix">
             <input id="coste_hora" name="coste_hora" value="<?= e($form['coste_hora']) ?>" inputmode="decimal" placeholder="0,00">
             <span>€/h</span>
           </div>
-          <small class="hint" data-importe data-tarifa="<?= TARIFA_BLOQUE_MIN ?>,<?= TARIFA_MINIMO_MIN ?>,<?= TARIFA_CORTESIA_MIN ?>" <?= $enMarcha && $form['coste_hora'] !== '' ? '' : 'hidden' ?>>A facturar hasta ahora: <strong data-importe-valor>—</strong></small>
+          <small class="hint" data-importe data-tarifa="<?= TARIFA_BLOQUE_MIN ?>,<?= TARIFA_MINIMO_MIN ?>,<?= TARIFA_CORTESIA_MIN ?>" <?= $enMarcha && $form['coste_hora'] !== '' && $tipoSel === 'facturable' ? '' : 'hidden' ?>>A facturar hasta ahora: <strong data-importe-valor>—</strong></small>
         </div>
-        <div class="field field-switch">
+        <div class="field field-switch" data-tipos="facturable" <?= in_array($tipoSel, ['', 'facturable'], true) ? '' : 'hidden' ?>>
           <label class="switch">
             <input type="checkbox" name="facturado" value="1" <?= $form['facturado'] ? 'checked' : '' ?>>
             <span></span> Facturado

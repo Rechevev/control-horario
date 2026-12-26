@@ -14,6 +14,9 @@ const APP_TZ    = 'Europe/Madrid';
 const TARIFA_MINIMO_MIN   = 30;
 const TARIFA_BLOQUE_MIN   = 30;
 const TARIFA_CORTESIA_MIN = 5;
+const BONO_HORAS = 10;                  // horas de cada bono nuevo
+const EMPRESA_NOMBRE = '';              // cabecera de los albaranes
+const EMPRESA_DATOS  = '';              // p. ej. "CIF B00000000\nCalle, número\n01000 Ciudad"
 const ICS_RECORDATORIO_HORA = '09:00';  // hora del aviso "Pendiente de facturar" en el .ics (día laborable siguiente)
 
 // --- Base de datos (valores por defecto de XAMPP) ---------------------------

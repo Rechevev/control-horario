@@ -11,6 +11,8 @@ Control de tiempos por **cliente** y **proyecto** con temporizador, construido s
 | **Temporizador** (`temporizador.php`) | Buscador de cliente que filtra al escribir (también por NIF, sin importar tildes) y muestra los recientes al entrar; proyecto opcional con su **total de horas** (todos los usuarios); coste/hora; trabajo realizado; check de facturado; reloj HH:MM:SS; botones Iniciar / Detener; lista de **temporizadores activos** y del trabajo de hoy. Autoguardado del formulario mientras corre. |
 | **Fichajes** (`fichajes.php`) | Listado con filtros (fechas, facturado, texto), totales de horas e importe, pendiente de facturar, marcar facturado uno a uno o en lote, exportar **CSV** y exportar un día a **Outlook (.ics)**. |
 | **Añadir / editar fichaje** (`fichaje_form.php`) | Para corregir horas o registrar un trabajo que no se cronometró. |
+| **Cerrar intervención** (`fichaje_cierre.php`) | Al detener el temporizador: confirma el tipo (facturable, garantía, tarifa plana o bono) y, si no quedan horas de bono, pregunta si se crea uno nuevo. Ver [Tipos, bonos y albaranes](#tipos-de-intervención-bonos-y-albaranes). |
+| **Bonos** (`bonos.php`), **Tarifas planas** (`tarifas_planas.php`), **Albaranes** (`albaranes.php`) | Saldo y partes de cada bono, partes del mes de cada tarifa plana y albaranes para imprimir. |
 | **Clientes** (`clientes.php`) | Catálogo con búsqueda y horas por cliente (las tuyas; el admin, las de todos). Cualquiera puede crear clientes; editar, desactivar y gestionar proyectos es del admin. |
 | **Importar clientes** (`clientes_importar.php`, admin) | Desde **Excel (.xlsx)** o **CSV**: detecta encabezados, separador y codificación, vista previa, elegir columnas y qué hacer con los duplicados (por NIF o nombre). |
 | **AnyDesk** (opcional, macOS) | Al empezar una conexión, el temporizador arranca solo y el navegador se abre para elegir el cliente. Ver [AnyDesk](#anydesk). |
@@ -24,6 +26,7 @@ control-horario/
 ├── includes/
 │   ├── bootstrap.php, db.php, csrf.php, auth.php, ownership.php, helpers.php   ← plantilla
 │   ├── horario.php             ← funciones del control horario (duraciones, catálogo, totales, filtros)
+│   ├── bonos.php               ← tipos de intervención, reparto en bonos y albaranes
 │   ├── importar.php            ← lectura de CSV y XLSX sin librerías
 │   ├── anydesk.php             ← conexiones de AnyDesk en la web (pendientes, cliente habitual)
 │   └── anydesk_registro.php    ← interpreta el registro anydesk.trace
@@ -32,6 +35,8 @@ control-horario/
 │   ├── temporizador.php        ← pantalla principal
 │   ├── fichaje_accion.php      ← iniciar / guardar / detener / continuar / facturado (POST)
 │   ├── fichajes.php, fichaje_form.php, fichaje_borrar.php
+│   ├── fichaje_cierre.php      ← tipo de la intervención y bono nuevo al terminar
+│   ├── bonos.php, bono.php, bono_form.php, albaranes.php, albaran.php, tarifas_planas.php
 │   ├── exportar_ics.php, exportar_csv.php
 │   ├── clientes.php, cliente_form.php, proyecto_form.php, clientes_importar.php
 │   ├── api.php                 ← JSON del buscador (clientes, proyectos) y ping de sesión
@@ -39,7 +44,8 @@ control-horario/
 ├── sql/
 │   ├── schema.sql                        ← instalación nueva completa
 │   ├── migracion_001_control_horario.sql ← para una BD que ya tiene la plantilla
-│   └── migracion_002_anydesk.sql         ← conexiones de AnyDesk (la ejecuta instalar.php)
+│   ├── migracion_002_anydesk.sql         ← conexiones de AnyDesk (la ejecuta instalar.php)
+│   └── migracion_003_bonos.sql           ← tipos de intervención, bonos y albaranes
 └── scripts/
     ├── crear_admin.php
     └── anydesk/                ← vigilante para macOS: instalar.php, vigilar.php, comun.php
@@ -55,6 +61,11 @@ git pull
 ```
 (o en phpMyAdmin: BD `control_horario` > Importar > `sql/migracion_001_control_horario.sql`). La migración solo crea tablas nuevas y se puede ejecutar dos veces sin problema. La tabla `notas` del ejemplo no se toca; puedes borrarla cuando quieras.
 
+**Si ya usabas la aplicación**, ejecuta también la migración 003 (los fichajes existentes quedan como facturables):
+```bash
+/Applications/XAMPP/xamppfiles/bin/mysql -u root control_horario < sql/migracion_003_bonos.sql
+```
+
 **En `config/config.php`** (tu copia local) cambia:
 ```php
 const APP_NAME     = 'Control horario';
@@ -67,6 +78,22 @@ Abre **http://localhost/control-horario/**. Alternativa sin Apache: `cd public &
 
 ### Tarificación por bloques
 Los importes se calculan con las **horas facturables** de cada fichaje: mínimo 30 min y después bloques de 30 min con 5 min de cortesía (hasta 35 min = 0,5 h; de 35 a 65 min = 1 h; de 65 a 95 min = 1,5 h…). El listado muestra la duración real y la facturable, y el CSV incluye las dos. El total de horas del proyecto sigue siendo tiempo real. Se ajusta en `config.php` con `TARIFA_MINIMO_MIN`, `TARIFA_BLOQUE_MIN` y `TARIFA_CORTESIA_MIN`.
+
+### Tipos de intervención, bonos y albaranes
+| Tipo | Qué ocurre |
+|---|---|
+| **Facturable** | Queda pendiente de facturar, como hasta ahora. |
+| **Garantía** | Cuenta como tiempo; ni se factura ni genera aviso en Outlook. |
+| **Tarifa plana** | Igual, y aparece en los partes del mes del cliente (imprimibles). |
+| **Bono de horas** | Sus horas se descuentan del bono, con la misma regla de bloques de 30 min. |
+
+- **Tipo propuesto:** el de la ficha del cliente («Tipo habitual al fichar»). En automático es bono si el cliente tiene alguno activo y, si no, facturable. Al detener se confirma o se cambia.
+- **Bono que se acaba:** se gastan primero las horas del bono más antiguo. Si faltan, se pregunta: **crear un bono nuevo** con su albarán, que recibe el resto, o **facturar aparte** la diferencia. Hasta decidirlo, el fichaje muestra «Faltan X h de bono» y cuenta como pendiente.
+- **Correcciones:** cambiar la hora, el tipo o el cliente de un fichaje, o borrarlo, reajusta el saldo solo.
+- **Bonos ya empezados:** en *Bonos > Nuevo bono* indica las horas ya gastadas y desmarca el albarán.
+- **Permisos:** los bonos y albaranes son comunes. Cualquiera puede crearlos; cambiar importes, cerrar, eliminar y marcar albaranes como facturados es del admin.
+- **Numeración:** `ALB-2026-0001`. Para continuar una existente, por ejemplo tras el 57: `INSERT INTO contadores VALUES ('ALB', 2026, 57) ON DUPLICATE KEY UPDATE ultimo = 57;`
+- **Opcional en `config.php`:** `const BONO_HORAS = 10;`, `const EMPRESA_NOMBRE = 'Mi empresa';` y `const EMPRESA_DATOS = "CIF…\nDirección";` para la cabecera del albarán.
 
 ### Exportar el día a Outlook
 Botón **Outlook** en el temporizador (día de hoy) o en Fichajes (eliges el día). Descarga `trabajo_AAAA-MM-DD.ics` con un evento por fichaje terminado (título «Cliente · Proyecto», descripción con el trabajo, duración e importe).

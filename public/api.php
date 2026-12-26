@@ -23,6 +23,17 @@ function likeEscape(string $s): string
     return addcslashes($s, '%_\\');
 }
 
+/** Añade a cada cliente el tipo que se propone y el texto de su saldo de bono. */
+function conCobro(array $clientes): array
+{
+    foreach ($clientes as &$c) {
+        $cobro = cobroCliente((int) $c['id']);
+        $c['tipo']  = $cobro['tipo'];
+        $c['saldo'] = textoSaldo($cobro['saldo'], $cobro['bonos']);
+    }
+    return $clientes;
+}
+
 switch ($_GET['accion'] ?? '') {
 
     case 'clientes':
@@ -38,7 +49,7 @@ switch ($_GET['accion'] ?? '') {
                   ORDER BY r.ult DESC LIMIT 8',
                 [':u' => currentUserId()]
             )->fetchAll();
-            json(['recientes' => true, 'items' => $filas]);
+            json(['recientes' => true, 'items' => conCobro($filas)]);
         }
         $like = likeEscape($q);
         $filas = query(
@@ -48,7 +59,7 @@ switch ($_GET['accion'] ?? '') {
               LIMIT 15",
             [':q1' => "%$like%", ':q2' => "$like%", ':q3' => "$like%"]
         )->fetchAll();
-        json(['recientes' => false, 'items' => $filas]);
+        json(['recientes' => false, 'items' => conCobro($filas)]);
 
     case 'proyectos':
         $cid = intParam($_GET, 'cliente_id');

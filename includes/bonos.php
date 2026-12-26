@@ -1,0 +1,370 @@
+<?php
+declare(strict_types=1);
+
+/**
+ * =============================================================================
+ *  TIPO DE INTERVENCIÓN, BONOS DE HORAS Y ALBARANES
+ * =============================================================================
+ *  Cada fichaje es de un tipo, y solo se factura aparte lo que corresponde:
+ *   - facturable:   todas sus horas facturables.
+ *   - garantia:     nada; el tiempo se contabiliza.
+ *   - tarifa_plana: nada; el tiempo se contabiliza como parte de la tarifa.
+ *   - bono:         sus horas facturables se descuentan del bono del cliente.
+ *                   Si no caben, se pregunta: bono nuevo (con su albarán) o
+ *                   facturar aparte la diferencia.
+ *  Los bonos y albaranes son del cliente, no de un técnico: los ven todos y
+ *  cualquiera puede crearlos; modificar y borrar es del admin.
+ * =============================================================================
+ */
+
+const TIPOS_FICHAJE = [
+    'facturable'   => 'Facturable',
+    'garantia'     => 'Garantía',
+    'tarifa_plana' => 'Tarifa plana',
+    'bono'         => 'Bono de horas',
+];
+
+// Se pueden cambiar definiendo estas constantes en config.php
+defined('BONO_HORAS')     || define('BONO_HORAS', 10);
+defined('EMPRESA_NOMBRE') || define('EMPRESA_NOMBRE', '');   // cabecera del albarán
+defined('EMPRESA_DATOS')  || define('EMPRESA_DATOS', '');
+
+/** 90 => "1,5 h" */
+function horasMin(int|float|string|null $min): string
+{
+    return rtrim(rtrim(number_format((float) $min / 60, 2, ',', '.'), '0'), ',') . ' h';
+}
+
+/** Ejecuta $fn en una transacción; si falla, no queda nada a medias. */
+function enTransaccion(callable $fn): mixed
+{
+    db()->beginTransaction();
+    try {
+        $r = $fn();
+        db()->commit();
+        return $r;
+    } catch (Throwable $ex) {
+        db()->rollBack();
+        throw $ex;
+    }
+}
+
+// --- Qué se factura de cada fichaje -------------------------------------------
+
+/** Minutos de un fichaje ya descontados de bonos. */
+function sqlMinutosBono(string $alias = 'f'): string
+{
+    return "COALESCE((SELECT SUM(bc.minutos) FROM bono_consumos bc WHERE bc.fichaje_id = $alias.id), 0)";
+}
+
+/** Segundos que se facturan aparte, en SQL (misma regla que segundosAFacturar). */
+function sqlAFacturar(string $alias = 'f'): string
+{
+    $fac = sqlFacturable(sqlSegundos($alias));
+    return "(CASE $alias.tipo
+              WHEN 'facturable' THEN $fac
+              WHEN 'bono' THEN IF($alias.fin IS NULL, 0, GREATEST(0, $fac - " . sqlMinutosBono($alias) . ' * 60))
+              ELSE 0 END)';
+}
+
+/** Condición: el fichaje tiene algo que se factura aparte. */
+function sqlEsFacturable(string $alias = 'f'): string
+{
+    return "($alias.tipo = 'facturable' OR ($alias.tipo = 'bono' AND " . sqlAFacturar($alias) . ' > 0))';
+}
+
+/** Segundos que se facturan aparte. Necesita tipo, fin, segundos y min_bono. */
+function segundosAFacturar(array $f): int
+{
+    return match ($f['tipo']) {
+        'facturable' => segundosFacturables($f['segundos']),
+        'bono'       => $f['fin'] === null ? 0 : max(0, segundosFacturables($f['segundos']) - (int) $f['min_bono'] * 60),
+        default      => 0,
+    };
+}
+
+/** Importe a facturar aparte (null si no hay nada que facturar o no tiene tarifa). */
+function importeAFacturar(array $f): ?float
+{
+    $seg = segundosAFacturar($f);
+    return $seg === 0 || $f['coste_hora'] === null ? null : $seg / 3600 * (float) $f['coste_hora'];
+}
+
+/** Marca o desmarca como facturado, solo si hay algo que facturar. Devuelve si cambió. */
+function marcarFacturado(int $fichajeId, bool $valor): bool
+{
+    [$guard, $gp] = writeGuard('f');
+    return query(
+        'UPDATE fichajes f SET f.facturado = :v, f.facturado_en = IF(:v2 = 1, COALESCE(f.facturado_en, CURDATE()), NULL)
+          WHERE f.id = :id AND ' . sqlEsFacturable('f') . " $guard",
+        [':v' => (int) $valor, ':v2' => (int) $valor, ':id' => $fichajeId] + $gp
+    )->rowCount() > 0;
+}
+
+// --- Tipo propuesto para cada cliente -----------------------------------------
+
+/** Tipo que se propone (SQL): el de su ficha y, si es automático, bono si ha tenido alguno. */
+function sqlTipoSugerido(string $alias = 'c'): string
+{
+    return "COALESCE($alias.tipo_habitual, IF(EXISTS (SELECT 1 FROM bonos bs WHERE bs.cliente_id = $alias.id AND bs.activo = 1), 'bono', 'facturable'))";
+}
+
+/** Minutos libres en los bonos activos del cliente (SQL). */
+function sqlSaldoCliente(string $alias = 'c'): string
+{
+    return "COALESCE((SELECT SUM(b.minutos - b.minutos_previos - " . sqlConsumido('b') . ")
+                        FROM bonos b WHERE b.cliente_id = $alias.id AND b.activo = 1), 0)";
+}
+
+function sqlConsumido(string $alias = 'b'): string
+{
+    return "COALESCE((SELECT SUM(x.minutos) FROM bono_consumos x WHERE x.bono_id = $alias.id), 0)";
+}
+
+/** ['tipo', 'saldo' (min), 'bonos' (activos)] de un cliente. */
+function cobroCliente(int $clienteId): array
+{
+    $r = query(
+        'SELECT ' . sqlTipoSugerido('c') . ' AS tipo, ' . sqlSaldoCliente('c') . ' AS saldo,
+                (SELECT COUNT(*) FROM bonos n WHERE n.cliente_id = c.id AND n.activo = 1) AS bonos
+           FROM clientes c WHERE c.id = :c',
+        [':c' => $clienteId]
+    )->fetch();
+    return ['tipo' => $r['tipo'] ?? 'facturable', 'saldo' => (int) ($r['saldo'] ?? 0), 'bonos' => (int) ($r['bonos'] ?? 0)];
+}
+
+/** Texto de ayuda junto al tipo: "Le quedan 3,5 h de bono". */
+function textoSaldo(int $saldo, int $bonos): string
+{
+    return $bonos === 0 ? '' : ($saldo > 0 ? 'Le quedan ' . horasMin($saldo) . ' de bono.' : 'Su bono está agotado.');
+}
+
+/** Tipo recibido por POST; si falta o no es válido, el propuesto para el cliente. */
+function tipoPost(int $clienteId): string
+{
+    $t = input('tipo');
+    return isset(TIPOS_FICHAJE[$t]) ? $t : cobroCliente($clienteId)['tipo'];
+}
+
+/**
+ * Valor de "facturado" al guardar un formulario. La casilla solo cuenta en los
+ * facturables; en un bono se conserva el de su exceso, que se marca en el listado.
+ */
+function facturadoSegunTipo(string $tipo, bool $marcado, ?array $f): int
+{
+    return match ($tipo) {
+        'facturable' => (int) $marcado,
+        'bono'       => $f && $f['tipo'] === 'bono' ? (int) $f['facturado'] : 0,
+        default      => 0,
+    };
+}
+
+// --- Bonos ---------------------------------------------------------------------
+
+function bono(int $id): ?array
+{
+    return query(
+        'SELECT b.*, ' . sqlConsumido('b') . ' AS consumido, c.nombre AS cliente, a.id AS albaran_id, a.numero AS albaran,
+                COALESCE(a.facturado, 0) AS albaran_facturado
+           FROM bonos b
+           JOIN clientes c ON c.id = b.cliente_id
+      LEFT JOIN albaranes a ON a.bono_id = b.id
+          WHERE b.id = :id',
+        [':id' => $id]
+    )->fetch() ?: null;
+}
+
+function saldoBono(array $b): int
+{
+    return (int) $b['minutos'] - (int) $b['minutos_previos'] - (int) $b['consumido'];
+}
+
+/** Bonos activos del cliente con horas libres, el más antiguo primero. */
+function bonosConSaldo(int $clienteId): array
+{
+    $filas = query(
+        'SELECT b.*, ' . sqlConsumido('b') . ' AS consumido FROM bonos b
+          WHERE b.cliente_id = :c AND b.activo = 1 ORDER BY b.fecha, b.id',
+        [':c' => $clienteId]
+    )->fetchAll();
+    return array_values(array_filter($filas, fn ($b) => saldoBono($b) > 0));
+}
+
+/** Importe del último bono del cliente, para proponerlo en el siguiente. */
+function importeUltimoBono(int $clienteId): ?string
+{
+    return query(
+        'SELECT importe FROM bonos WHERE cliente_id = :c AND importe IS NOT NULL ORDER BY fecha DESC, id DESC LIMIT 1',
+        [':c' => $clienteId]
+    )->fetchColumn() ?: null;
+}
+
+/** Siguiente número de una serie: ALB-2026-0001. Llamar dentro de una transacción. */
+function siguienteNumero(string $serie, string $fecha): string
+{
+    $clave = [':s' => $serie, ':a' => (int) substr($fecha, 0, 4)];
+    query('INSERT INTO contadores (serie, anio, ultimo) VALUES (:s, :a, 1) ON DUPLICATE KEY UPDATE ultimo = ultimo + 1', $clave);
+    $n = (int) query('SELECT ultimo FROM contadores WHERE serie = :s AND anio = :a', $clave)->fetchColumn();
+    return sprintf('%s-%d-%04d', $serie, $clave[':a'], $n);
+}
+
+/** Crea un bono y, salvo que se indique, su albarán. Llamar dentro de una transacción. */
+function crearBono(int $clienteId, string $fecha, ?float $importe, int $minutosPrevios = 0, bool $conAlbaran = true, ?string $notas = null): int
+{
+    $codigo = siguienteNumero('BONO', $fecha);
+    $minutos = (int) round(BONO_HORAS * 60);
+    query(
+        'INSERT INTO bonos (cliente_id, codigo, fecha, minutos, minutos_previos, importe, notas, creado_por)
+         VALUES (:c, :co, :f, :m, :mp, :i, :n, :u)',
+        [':c' => $clienteId, ':co' => $codigo, ':f' => $fecha, ':m' => $minutos, ':mp' => $minutosPrevios,
+         ':i' => $importe, ':n' => $notas, ':u' => currentUserId()]
+    );
+    $id = (int) db()->lastInsertId();
+    if ($conAlbaran) {
+        query(
+            'INSERT INTO albaranes (numero, cliente_id, bono_id, fecha, concepto, importe, creado_por)
+             VALUES (:n, :c, :b, :f, :co, :i, :u)',
+            [':n' => siguienteNumero('ALB', $fecha), ':c' => $clienteId, ':b' => $id, ':f' => $fecha,
+             ':co' => 'Bono de ' . horasMin($minutos) . ' de asistencia técnica (' . $codigo . ')', ':i' => $importe, ':u' => currentUserId()]
+        );
+    }
+    return $id;
+}
+
+/** Bonos de los que ha descontado un fichaje: [['codigo', 'minutos', 'bono_id'], ...] */
+function consumosDeFichaje(int $fichajeId): array
+{
+    return query(
+        'SELECT bc.id, bc.bono_id, bc.minutos, b.codigo, b.cliente_id
+           FROM bono_consumos bc JOIN bonos b ON b.id = bc.bono_id
+          WHERE bc.fichaje_id = :f ORDER BY b.fecha, b.id',
+        [':f' => $fichajeId]
+    )->fetchAll();
+}
+
+/**
+ * Ajusta lo que un fichaje descuenta de los bonos a su tipo, cliente y duración actuales.
+ * Hay que llamarla después de crear, detener o modificar un fichaje. Solo mueve la
+ * diferencia, así que repetirla no cambia nada. Devuelve los minutos que no caben.
+ *  - En marcha: aún no se descuenta (y lo ya descontado se conserva si se reanudó).
+ *  - $decision 'nuevo':  crea los bonos que falten, con albarán.
+ *  - $decision 'aparte': lo que no quepa se facturará aparte.
+ */
+function repartirEnBonos(int $fichajeId, string $decision = '', ?float $importeBono = null): int
+{
+    return enTransaccion(function () use ($fichajeId, $decision, $importeBono): int {
+        // Bloquear al cliente evita que dos técnicos gasten a la vez las mismas horas
+        query('SELECT c.id FROM clientes c JOIN fichajes f ON f.cliente_id = c.id WHERE f.id = :f FOR UPDATE', [':f' => $fichajeId]);
+        $f = query('SELECT * FROM fichajes WHERE id = :f FOR UPDATE', [':f' => $fichajeId])->fetch();
+        $cid = (int) $f['cliente_id'];
+        $necesita = $f['tipo'] === 'bono' && $f['fin'] !== null
+            ? intdiv(segundosFacturables(strtotime($f['fin']) - strtotime($f['inicio'])), 60) : 0;
+
+        $tiene = 0;
+        $consumos = [];
+        foreach (consumosDeFichaje($fichajeId) as $c) {
+            if ($f['tipo'] !== 'bono' || (int) $c['cliente_id'] !== $cid) {
+                query('DELETE FROM bono_consumos WHERE id = :id', [':id' => $c['id']]);
+            } else {
+                $consumos[] = $c;
+                $tiene += (int) $c['minutos'];
+            }
+        }
+        if ($f['tipo'] !== 'bono' || $f['fin'] === null) {
+            return 0;
+        }
+
+        // Dura menos que antes: se devuelven horas, primero al bono más reciente
+        foreach (array_reverse($consumos) as $c) {
+            $quitar = min($tiene - $necesita, (int) $c['minutos']);
+            if ($quitar <= 0) {
+                break;
+            }
+            $quitar === (int) $c['minutos']
+                ? query('DELETE FROM bono_consumos WHERE id = :id', [':id' => $c['id']])
+                : query('UPDATE bono_consumos SET minutos = minutos - :m WHERE id = :id', [':m' => $quitar, ':id' => $c['id']]);
+            $tiene -= $quitar;
+        }
+
+        $decidido = $f['facturado'] || ($f['exceso_aparte'] && $decision === '');
+        if (!$decidido) {
+            $tiene += consumirDeBonos($fichajeId, $cid, $necesita - $tiene);
+            while ($decision === 'nuevo' && $tiene < $necesita) {
+                crearBono($cid, date('Y-m-d'), $importeBono);
+                $tiene += consumirDeBonos($fichajeId, $cid, $necesita - $tiene);
+            }
+        }
+        $falta = $necesita - $tiene;
+        $aparte = $falta > 0 && ($f['exceso_aparte'] && $decision === '' || $decision === 'aparte');
+        query('UPDATE fichajes SET exceso_aparte = :e WHERE id = :f', [':e' => (int) $aparte, ':f' => $fichajeId]);
+        return $falta;
+    });
+}
+
+/** Descuenta hasta $minutos de los bonos con saldo, del más antiguo al más reciente. */
+function consumirDeBonos(int $fichajeId, int $clienteId, int $minutos): int
+{
+    $hecho = 0;
+    foreach (bonosConSaldo($clienteId) as $b) {
+        $m = min($minutos - $hecho, saldoBono($b));
+        if ($m <= 0) {
+            break;
+        }
+        query(
+            'INSERT INTO bono_consumos (bono_id, fichaje_id, minutos) VALUES (:b, :f, :m)
+             ON DUPLICATE KEY UPDATE minutos = minutos + VALUES(minutos)',
+            [':b' => $b['id'], ':f' => $fichajeId, ':m' => $m]
+        );
+        $hecho += $m;
+    }
+    return $hecho;
+}
+
+/**
+ * Qué pasaría al cobrar este fichaje con bono, sin guardar nada:
+ * ['necesita', 'cubierto', 'falta', 'nuevos' (bonos a crear), 'reparto' => [['codigo', 'minutos', 'saldo']]]
+ */
+function previsionBono(array $f): array
+{
+    $necesita = intdiv(segundosFacturables(strtotime($f['fin']) - strtotime($f['inicio'])), 60);
+    $reparto = [];
+    foreach (consumosDeFichaje((int) $f['id']) as $c) {
+        if ((int) $c['cliente_id'] === (int) $f['cliente_id']) {
+            $reparto[(int) $c['bono_id']] = ['codigo' => $c['codigo'], 'minutos' => (int) $c['minutos'], 'saldo' => (int) $c['minutos']];
+        }
+    }
+    $cubierto = array_sum(array_column($reparto, 'minutos'));
+    foreach (bonosConSaldo((int) $f['cliente_id']) as $b) {
+        $m = max(0, min($necesita - $cubierto, saldoBono($b)));
+        $r = $reparto[(int) $b['id']] ?? ['codigo' => $b['codigo'], 'minutos' => 0, 'saldo' => 0];
+        $reparto[(int) $b['id']] = ['codigo' => $b['codigo'], 'minutos' => $r['minutos'] + $m, 'saldo' => $r['saldo'] + saldoBono($b)];
+        $cubierto += $m;
+    }
+    $falta = max(0, $necesita - $cubierto);
+    return [
+        'necesita' => $necesita,
+        'cubierto' => $cubierto,
+        'falta'    => $falta,
+        'nuevos'   => (int) ceil($falta / (BONO_HORAS * 60)),
+        'reparto'  => array_values(array_filter($reparto, fn ($r) => $r['minutos'] > 0)),
+    ];
+}
+
+function albaran(int $id): ?array
+{
+    return query(
+        'SELECT a.*, c.nombre AS cliente, c.nif, c.email, c.telefono, b.codigo, b.minutos
+           FROM albaranes a
+           JOIN clientes c ON c.id = a.cliente_id
+      LEFT JOIN bonos b ON b.id = a.bono_id
+          WHERE a.id = :id',
+        [':id' => $id]
+    )->fetch() ?: null;
+}
+
+/** Etiqueta de cobro de un fichaje en los listados. */
+function badgeTipo(string $tipo): string
+{
+    $clase = ['garantia' => 'badge-garantia', 'tarifa_plana' => 'badge-plana', 'bono' => 'badge-primary'][$tipo] ?? '';
+    return '<span class="badge ' . $clase . '">' . e(TIPOS_FICHAJE[$tipo] ?? $tipo) . '</span>';
+}

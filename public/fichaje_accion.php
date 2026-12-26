@@ -2,6 +2,7 @@
 /**
  * Acciones del temporizador y de los fichajes. Solo POST (+ CSRF central).
  *   accion = iniciar | guardar | detener | continuar | facturado | facturar_lote
+ *            detener_conexion | sumar_conexion | descartar_conexion   (AnyDesk)
  * Toda acción sobre un fichaje existente pasa por requireOwned() + writeGuard().
  */
 require __DIR__ . '/../includes/bootstrap.php';
@@ -82,27 +83,72 @@ function actualizarFichaje(array $f, array $d): void
     );
 }
 
+/** Conexión propia aún sin fichaje, bloqueada hasta el commit. Si ya se asignó, lleva a su fichaje. */
+function conexionPendiente(?int $id): array
+{
+    $cx = anydeskInstalado() ? query(
+        'SELECT * FROM conexiones_anydesk WHERE id = :id AND usuario_id = :u FOR UPDATE',
+        [':id' => $id, ':u' => currentUserId()]
+    )->fetch() : null;
+    if ($cx && !$cx['fichaje_id'] && !$cx['descartada']) {
+        return $cx;
+    }
+    db()->rollBack();
+    if (!$cx) {
+        abort(404, 'La conexión no existe o no es tuya.');
+    }
+    flash('warning', $cx['fichaje_id'] ? 'Esa conexión ya tenía cliente.' : 'Esa conexión estaba descartada.');
+    redirect('temporizador.php' . ($cx['fichaje_id'] ? "?id={$cx['fichaje_id']}" : ''));
+}
+
+function vincularConexion(int $conexionId, int $fichajeId): void
+{
+    query(
+        'UPDATE conexiones_anydesk SET fichaje_id = :f WHERE id = :id AND usuario_id = :u',
+        [':f' => $fichajeId, ':id' => $conexionId, ':u' => currentUserId()]
+    );
+}
+
 switch ($accion) {
 
     // ---------------------------------------------------------------- Iniciar
     case 'iniciar':
+        $conexionId = intParam($_POST, 'conexion_id');
         [$d, $errores] = leerCampos();
         if ($errores) {
             $_SESSION['temporizador_previo'] = $_POST;
             foreach ($errores as $err) {
                 flash('danger', $err);
             }
-            redirect('temporizador.php?nuevo=1');
+            redirect('temporizador.php?' . ($conexionId ? "conexion=$conexionId" : 'nuevo=1'));
+        }
+        // Conexión de AnyDesk: el fichaje toma sus horas de inicio y, si ya terminó, de fin.
+        // Se bloquea la fila para que un doble envío no cree dos fichajes.
+        $inicio = ahora();
+        $fin = null;
+        db()->beginTransaction();
+        if ($conexionId) {
+            $cx = conexionPendiente($conexionId);
+            $inicio = $cx['inicio'];
+            $fin = $cx['fin'];
         }
         // El temporizador siempre es del usuario que lo pulsa (también si es admin)
         query(
-            'INSERT INTO fichajes (usuario_id, cliente_id, proyecto_id, descripcion, inicio, coste_hora, facturado, facturado_en)
-             VALUES (:u, :c, :p, :d, :i, :ch, :fa, IF(:fa2 = 1, CURDATE(), NULL))',
+            'INSERT INTO fichajes (usuario_id, cliente_id, proyecto_id, descripcion, inicio, fin, coste_hora, facturado, facturado_en)
+             VALUES (:u, :c, :p, :d, :i, :f, :ch, :fa, IF(:fa2 = 1, CURDATE(), NULL))',
             [':u' => currentUserId(), ':c' => $d['cliente_id'], ':p' => $d['proyecto_id'], ':d' => $d['descripcion'],
-             ':i' => ahora(), ':ch' => $d['coste_hora'], ':fa' => $d['facturado'], ':fa2' => $d['facturado']]
+             ':i' => $inicio, ':f' => $fin, ':ch' => $d['coste_hora'], ':fa' => $d['facturado'], ':fa2' => $d['facturado']]
         );
         $id = (int) db()->lastInsertId();
-        flash('success', 'Temporizador iniciado.');
+        if ($conexionId) {
+            vincularConexion($conexionId, $id);
+        }
+        db()->commit();
+        if ($fin !== null) {
+            flash('success', 'Fichaje guardado: ' . duracion(strtotime($fin) - strtotime($inicio)) . '.');
+            redirect('temporizador.php');
+        }
+        flash('success', $conexionId ? 'Cliente guardado. El temporizador sigue en marcha.' : 'Temporizador iniciado.');
         redirect("temporizador.php?id=$id");
 
     // ------------------------------------------------- Guardar (autoguardado)
@@ -124,7 +170,9 @@ switch ($accion) {
         redirect("temporizador.php?id={$f['id']}");
 
     // ---------------------------------------------------------------- Detener
+    // detener_conexion: con la hora a la que terminó la conexión de AnyDesk
     case 'detener':
+    case 'detener_conexion':
         $f = requireOwned('fichajes', $_POST['id'] ?? null);
         // Desde el formulario principal se guardan también los campos editados
         if (input('con_datos') === '1') {
@@ -139,12 +187,41 @@ switch ($accion) {
         }
         if ($f['fin'] === null) {
             $fin = ahora();
+            if ($accion === 'detener_conexion') {
+                $fin = conexionesDeFichaje((int) $f['id'])['fin'] ?? $fin;
+                $fin = max($fin, $f['inicio']);
+            }
             [$guard, $gp] = writeGuard();
             query("UPDATE fichajes SET fin = :fin WHERE id = :id AND fin IS NULL $guard", [':fin' => $fin, ':id' => $f['id']] + $gp);
             $seg = strtotime($fin) - strtotime($f['inicio']);
             flash('success', 'Temporizador detenido: ' . duracion($seg) . '.');
         }
         volver('temporizador.php');
+
+    // ------------------------ AnyDesk: sumar la conexión a un temporizador activo
+    case 'sumar_conexion':
+        $f = requireOwned('fichajes', $_POST['id'] ?? null);
+        $conexionId = intParam($_POST, 'conexion_id');
+        if ($f['fin'] !== null || (int) $f['usuario_id'] !== currentUserId()) {
+            flash('danger', 'Ese temporizador ya no está en marcha.');
+            redirect("temporizador.php?conexion=$conexionId");
+        }
+        db()->beginTransaction();
+        conexionPendiente($conexionId);
+        vincularConexion($conexionId, (int) $f['id']);
+        db()->commit();
+        flash('success', 'Conexión sumada al temporizador en marcha.');
+        redirect("temporizador.php?id={$f['id']}");
+
+    // ---------------------------------------- AnyDesk: conexión que no se ficha
+    case 'descartar_conexion':
+        $cx = conexionPropia(intParam($_POST, 'conexion_id')) ?? abort(404, 'La conexión no existe o no es tuya.');
+        query(
+            'UPDATE conexiones_anydesk SET descartada = 1 WHERE id = :id AND usuario_id = :u AND fichaje_id IS NULL',
+            [':id' => $cx['id'], ':u' => currentUserId()]
+        );
+        flash('success', 'Conexión descartada: no se ficha.');
+        redirect('temporizador.php');
 
     // ------------------------------------------- Continuar (nuevo con lo mismo)
     case 'continuar':

@@ -3,6 +3,7 @@
  * Endpoints JSON para el temporizador (buscador de clientes/proyectos y ping).
  *   api.php?accion=clientes&q=texto
  *   api.php?accion=proyectos&cliente_id=5
+ *   api.php?accion=conexion&id=5 | &fichaje=8   (¿ha terminado ya la conexión de AnyDesk?)
  *   api.php?accion=ping           (mantiene viva la sesión con un temporizador abierto)
  */
 require __DIR__ . '/../includes/bootstrap.php';
@@ -71,6 +72,13 @@ switch ($_GET['accion'] ?? '') {
             $p['coste']    = decimalInput($p['coste_hora']);
         }
         json(['items' => $filas]);
+
+    case 'conexion':
+        $fid = intParam($_GET, 'fichaje');
+        $fin = $fid && findOwned('fichajes', $fid)
+            ? conexionesDeFichaje($fid)['fin']
+            : (conexionPropia(intParam($_GET, 'id'))['fin'] ?? null);
+        json(['fin' => $fin ? fecha($fin, 'H:i') : null]);
 
     case 'ping':
         json(['ok' => true, 'hora' => ahora()]);

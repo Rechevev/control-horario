@@ -275,6 +275,22 @@ document.addEventListener('DOMContentLoaded', () => {
     setInterval(() => fetch('api.php?accion=ping', { headers: { Accept: 'application/json' } }).catch(() => {}), 5 * 60 * 1000);
   }
 
+  // -------------------------------- Aviso al terminar la conexión de AnyDesk
+  // Muestra u oculta el aviso sin recargar, para no perder lo que se esté escribiendo.
+  function setupConexion() {
+    const box = document.querySelector('[data-conexion-fin]');
+    if (!box) return;
+    setInterval(async () => {
+      if (document.hidden) return;
+      try {
+        const r = await fetch(`api.php?accion=conexion&${box.dataset.conexionFin}`, { headers: { Accept: 'application/json' } });
+        const { fin } = await r.json();
+        box.hidden = !fin;
+        if (fin) box.querySelector('[data-conexion-hora]').textContent = fin;
+      } catch { /* sin conexión o sesión caducada: se reintenta */ }
+    }, 10000);
+  }
+
   // --------------------------------------------- Selección múltiple en tablas
   function setupBulk() {
     const all = document.querySelector('[data-check-all]');
@@ -303,6 +319,7 @@ document.addEventListener('DOMContentLoaded', () => {
   document.addEventListener('DOMContentLoaded', () => {
     startClocks();
     setupTimerForm();
+    setupConexion();
     setupBulk();
     setupFileInputs();
   });

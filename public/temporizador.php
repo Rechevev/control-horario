@@ -2,6 +2,7 @@
 /**
  * Pantalla principal: temporizador por cliente/proyecto.
  *  - Sin ?id: muestra el último temporizador en marcha del usuario o el formulario para iniciar uno.
+ *  - ?conexion=N: conexión de AnyDesk que espera cliente (el tiempo ya corre desde que empezó).
  *  - ?id=N: ese fichaje (404 si no es suyo).  ?nuevo=1: formulario vacío aunque haya otros activos.
  */
 require __DIR__ . '/../includes/bootstrap.php';
@@ -11,7 +12,16 @@ $uid = (int) $usuario['id'];
 $activos = temporizadoresActivos($uid);
 
 $f = null;
-if (isset($_GET['id'])) {
+$cx = null;                                   // conexión de AnyDesk pendiente de cliente
+if (isset($_GET['conexion'])) {
+    $cx = conexionPropia(intParam($_GET, 'conexion')) ?? abort(404, 'La conexión no existe o no es tuya.');
+    if ($cx['fichaje_id']) {
+        redirect('temporizador.php?id=' . (int) $cx['fichaje_id']);
+    }
+    if ($cx['descartada']) {
+        redirect('temporizador.php');
+    }
+} elseif (isset($_GET['id'])) {
     $f = requireOwned('fichajes', $_GET['id']);
     if ($f['fin'] !== null) {                 // ya terminado: se edita en el formulario completo
         redirect('fichaje_form.php?id=' . (int) $f['id']);
@@ -54,6 +64,30 @@ if ($enMarcha) {
     $total = null;
 }
 
+$habitual = null;
+if ($cx) {
+    $segundos = max(0, ($cx['fin'] ? strtotime($cx['fin']) : time()) - strtotime($cx['inicio']));
+    if ($form['cliente_nombre'] === '' && ($habitual = clienteHabitual($cx['direccion'], $uid))) {
+        $form['cliente_id'] = $habitual['id'];
+        $form['cliente_nombre'] = $habitual['nombre'];
+    }
+}
+$cxFichaje = $enMarcha ? conexionesDeFichaje((int) $f['id']) : ['total' => 0, 'fin' => null];
+$pendientes = conexionesPendientes($uid);
+
+$corriendo = $enMarcha || ($cx && !$cx['fin']);
+if ($enMarcha) {
+    $estadoReloj = 'En marcha';
+    $subReloj = 'Iniciado ' . fecha($f['inicio'], 'd/m/Y \a \l\a\s H:i');
+} elseif ($cx) {
+    $estadoReloj = $cx['fin'] ? 'Conexión terminada' : 'En marcha · falta el cliente';
+    $subReloj = 'AnyDesk ' . direccionAnydesk($cx['direccion']) . ' · ' . fecha($cx['inicio'], 'd/m/Y H:i')
+              . ($cx['fin'] ? '–' . fecha($cx['fin'], 'H:i') : '');
+} else {
+    $estadoReloj = 'Listo para empezar';
+    $subReloj = 'Elige el cliente y pulsa Iniciar';
+}
+
 // Trabajo de hoy del usuario (siempre el suyo: el temporizador es personal)
 $hoy = date('Y-m-d');
 $deHoy = query(
@@ -73,21 +107,32 @@ $pageTitle = 'Temporizador';
 require __DIR__ . '/../templates/header.php';
 ?>
 <div class="timer-layout">
-  <section class="card timer-card <?= $enMarcha ? 'is-running' : '' ?>">
+  <section class="card timer-card <?= $corriendo ? 'is-running' : '' ?>">
     <form method="post" action="fichaje_accion.php" id="timer-form" class="form" <?= $enMarcha ? 'data-autosave' : '' ?>>
       <?= csrfField() ?>
       <?php if ($enMarcha): ?>
         <input type="hidden" name="id" value="<?= (int) $form['id'] ?>">
         <input type="hidden" name="con_datos" value="1">
+      <?php elseif ($cx): ?>
+        <input type="hidden" name="conexion_id" value="<?= (int) $cx['id'] ?>">
       <?php endif; ?>
 
       <div class="clock-wrap">
-        <span class="clock-state"><?= $enMarcha ? '<span class="pulse"></span>En marcha' : 'Listo para empezar' ?></span>
-        <div class="clock" data-clock data-seconds="<?= (int) $segundos ?>" <?= $enMarcha ? 'data-running data-title' : '' ?>><?= hms($segundos) ?></div>
-        <span class="clock-sub muted">
-          <?= $enMarcha ? 'Iniciado ' . e(fecha($f['inicio'], 'd/m/Y \a \l\a\s H:i')) : 'Elige el cliente y pulsa Iniciar' ?>
-        </span>
+        <span class="clock-state"><?= $corriendo ? '<span class="pulse"></span>' : '' ?><?= e($estadoReloj) ?></span>
+        <div class="clock" data-clock data-seconds="<?= (int) $segundos ?>" <?= $corriendo ? 'data-running data-title' : '' ?>><?= hms($segundos) ?></div>
+        <span class="clock-sub muted"><?= e($subReloj) ?></span>
       </div>
+
+      <?php if ($cxFichaje['total'] > 0): ?>
+        <div class="alert alert-warning conexion-fin" data-conexion-fin="fichaje=<?= (int) $f['id'] ?>" <?= $cxFichaje['fin'] ? '' : 'hidden' ?>>
+          <span>La conexión de AnyDesk terminó a las <strong data-conexion-hora><?= e($cxFichaje['fin'] ? fecha($cxFichaje['fin'], 'H:i') : '') ?></strong> y el temporizador sigue en marcha.</span>
+          <button class="btn btn-sm" form="form-conexion" name="accion" value="detener_conexion"><?= icon('stop') ?> Detener a esa hora</button>
+        </div>
+      <?php elseif ($cx && !$cx['fin']): ?>
+        <div class="alert alert-warning conexion-fin" data-conexion-fin="id=<?= (int) $cx['id'] ?>" hidden>
+          <span>La conexión terminó a las <strong data-conexion-hora></strong>. El fichaje se guardará con esa hora de fin.</span>
+        </div>
+      <?php endif; ?>
 
       <div class="grid-2">
         <div class="field">
@@ -95,11 +140,11 @@ require __DIR__ . '/../templates/header.php';
           <div class="combo" data-combo="clientes" data-endpoint="api.php?accion=clientes">
             <input id="cliente_nombre" name="cliente_nombre" value="<?= e($form['cliente_nombre']) ?>" placeholder="Escribe para buscar…"
                    autocomplete="off" required role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="lista-clientes"
-                   <?= $enMarcha ? '' : 'autofocus' ?>>
+                   <?= $enMarcha || $habitual ? '' : 'autofocus' ?>>
             <input type="hidden" name="cliente_id" value="<?= e((string) $form['cliente_id']) ?>">
             <ul class="combo-list" id="lista-clientes" role="listbox" hidden></ul>
           </div>
-          <small class="hint">Si no existe, se creará al iniciar.</small>
+          <small class="hint"><?= $habitual ? 'El de tu última conexión a este equipo. Cámbialo si no es correcto.' : 'Si no existe, se creará al ' . ($cx ? 'guardar.' : 'iniciar.') ?></small>
         </div>
 
         <div class="field">
@@ -145,14 +190,41 @@ require __DIR__ . '/../templates/header.php';
         <?php if ($enMarcha): ?>
           <button class="btn btn-ghost" name="accion" value="guardar"><?= icon('save') ?> Guardar</button>
           <button class="btn btn-stop btn-lg" name="accion" value="detener"><?= icon('stop') ?> Detener</button>
+        <?php elseif ($cx): ?>
+          <button class="btn btn-ghost" form="form-conexion" name="accion" value="descartar_conexion"><?= icon('trash') ?> No fichar</button>
+          <button class="btn btn-start btn-lg" name="accion" value="iniciar" <?= $habitual ? 'autofocus' : '' ?>><?= icon('check') ?> Confirmar cliente</button>
         <?php else: ?>
           <button class="btn btn-start btn-lg" name="accion" value="iniciar"><?= icon('play') ?> Iniciar</button>
         <?php endif; ?>
       </div>
     </form>
+    <?php if ($cx || $cxFichaje['total'] > 0): ?>
+      <?php /* Aparte del principal: así Intro en un campo nunca detiene ni descarta */ ?>
+      <form method="post" action="fichaje_accion.php" id="form-conexion">
+        <?= csrfField() ?>
+        <input type="hidden" name="<?= $cx ? 'conexion_id' : 'id' ?>" value="<?= (int) ($cx['id'] ?? $f['id']) ?>">
+      </form>
+    <?php endif; ?>
   </section>
 
   <aside class="timer-side">
+    <?php if ($pendientes): ?>
+    <section class="card">
+      <div class="card-head"><h3>AnyDesk sin cliente</h3></div>
+      <ul class="active-list">
+        <?php foreach ($pendientes as $p): ?>
+          <li class="<?= $cx && (int) $p['id'] === (int) $cx['id'] ? 'current' : '' ?>">
+            <a href="temporizador.php?conexion=<?= (int) $p['id'] ?>" class="active-info">
+              <strong><?= e(direccionAnydesk($p['direccion'])) ?></strong>
+              <small class="muted"><?= fecha($p['inicio'], 'd/m H:i') ?>–<?= $p['fin'] ? fecha($p['fin'], 'H:i') : 'ahora' ?></small>
+            </a>
+            <span class="mini-clock" data-clock <?= $p['fin'] ? '' : 'data-running' ?> data-seconds="<?= (int) $p['segundos'] ?>"><?= hms((int) $p['segundos']) ?></span>
+          </li>
+        <?php endforeach; ?>
+      </ul>
+    </section>
+    <?php endif; ?>
+
     <section class="card">
       <div class="card-head">
         <h3>Temporizadores activos</h3>
@@ -169,6 +241,15 @@ require __DIR__ . '/../templates/header.php';
                 <small class="muted"><?= e($a['proyecto'] ?? 'Sin proyecto') ?></small>
               </a>
               <span class="mini-clock" data-clock data-running data-seconds="<?= (int) $a['segundos'] ?>"><?= hms((int) $a['segundos']) ?></span>
+              <?php if ($cx): ?>
+              <form method="post" action="fichaje_accion.php">
+                <?= csrfField() ?>
+                <input type="hidden" name="accion" value="sumar_conexion">
+                <input type="hidden" name="id" value="<?= (int) $a['id'] ?>">
+                <input type="hidden" name="conexion_id" value="<?= (int) $cx['id'] ?>">
+                <button class="btn btn-sm" title="Es el mismo trabajo: no crear otro fichaje">Sumar aquí</button>
+              </form>
+              <?php endif; ?>
               <form method="post" action="fichaje_accion.php">
                 <?= csrfField() ?>
                 <input type="hidden" name="accion" value="detener">

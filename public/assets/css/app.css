@@ -288,6 +288,8 @@ input:disabled { background: var(--surface-2); color: var(--muted); }
 .project-total { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-top: 4px; padding: 8px 12px; border-radius: 9px;
   background: var(--primary-soft); color: var(--primary); font-size: 13.5px; }
 .project-total[hidden] { display: none; }
+.conexion-fin { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; padding-right: 14px; }
+.conexion-fin[hidden] { display: none; }
 .project-total small { margin-left: auto; }
 .project-total.big { font-size: 15px; padding: 12px 14px; margin-bottom: 18px; }
 

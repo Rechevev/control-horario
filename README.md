@@ -13,6 +13,7 @@ Control de tiempos por **cliente** y **proyecto** con temporizador, construido s
 | **Añadir / editar fichaje** (`fichaje_form.php`) | Para corregir horas o registrar un trabajo que no se cronometró. |
 | **Clientes** (`clientes.php`) | Catálogo con búsqueda y horas por cliente (las tuyas; el admin, las de todos). Cualquiera puede crear clientes; editar, desactivar y gestionar proyectos es del admin. |
 | **Importar clientes** (`clientes_importar.php`, admin) | Desde **Excel (.xlsx)** o **CSV**: detecta encabezados, separador y codificación, vista previa, elegir columnas y qué hacer con los duplicados (por NIF o nombre). |
+| **AnyDesk** (opcional, macOS) | Al empezar una conexión, el temporizador arranca solo y el navegador se abre para elegir el cliente. Ver [AnyDesk](#anydesk). |
 | **Inicio** | Horas de hoy, semana y mes, pendiente de facturar, clientes del mes y, para el admin, horas del equipo esta semana. |
 
 ## 2. Estructura de archivos
@@ -23,7 +24,9 @@ control-horario/
 ├── includes/
 │   ├── bootstrap.php, db.php, csrf.php, auth.php, ownership.php, helpers.php   ← plantilla
 │   ├── horario.php             ← funciones del control horario (duraciones, catálogo, totales, filtros)
-│   └── importar.php            ← lectura de CSV y XLSX sin librerías
+│   ├── importar.php            ← lectura de CSV y XLSX sin librerías
+│   ├── anydesk.php             ← conexiones de AnyDesk en la web (pendientes, cliente habitual)
+│   └── anydesk_registro.php    ← interpreta el registro anydesk.trace
 ├── public/                     ← RAÍZ WEB
 │   ├── index.php               ← panel
 │   ├── temporizador.php        ← pantalla principal
@@ -35,8 +38,11 @@ control-horario/
 │   └── login.php, logout.php, perfil.php, usuarios.php…   ← plantilla
 ├── sql/
 │   ├── schema.sql                        ← instalación nueva completa
-│   └── migracion_001_control_horario.sql ← para una BD que ya tiene la plantilla
-└── scripts/crear_admin.php
+│   ├── migracion_001_control_horario.sql ← para una BD que ya tiene la plantilla
+│   └── migracion_002_anydesk.sql         ← conexiones de AnyDesk (la ejecuta instalar.php)
+└── scripts/
+    ├── crear_admin.php
+    └── anydesk/                ← vigilante para macOS: instalar.php, vigilar.php, comun.php
 ```
 
 ## 3. Puesta en marcha (XAMPP en macOS)
@@ -70,6 +76,22 @@ Botón **Outlook** en el temporizador (día de hoy) o en Fichajes (eliges el dí
 **Recordatorio de facturación:** por cada fichaje **sin facturar**, el .ics añade un evento corto «💶 Pendiente de facturar: Cliente · Proyecto» el siguiente día laborable después del día exportado a las 09:00 (si ya ha pasado, el próximo día laborable a esa hora), con aviso de Outlook al empezar y un enlace al fichaje para marcarlo como facturado. Outlook no importa tareas desde un .ics (las ignora), por eso se hace como evento con aviso. La hora se cambia con `const ICS_RECORDATORIO_HORA = '08:30';` en `config.php`, y `exportar_ics.php?fecha=AAAA-MM-DD&recordatorios=0` exporta sin recordatorios. Si facturas antes de que salte, borra o descarta el recordatorio en Outlook (reimportar no lo elimina).
 
 Cada fichaje lleva un identificador fijo (UID): si vuelves a importar el mismo día, Outlook puede actualizar los eventos en vez de duplicarlos (depende de la versión), así que lo ideal es exportar al terminar la jornada.
+
+### AnyDesk
+Un vigilante en segundo plano lee el registro local de AnyDesk (`~/.anydesk/anydesk.trace`). No usa la API de AnyDesk ni necesita una licencia concreta. Se instala desde la terminal, sin `sudo` y con MySQL arrancado, usando el correo con el que entras en la app:
+```bash
+cd /Applications/XAMPP/xamppfiles/htdocs/control-horario
+/Applications/XAMPP/xamppfiles/bin/php scripts/anydesk/instalar.php correo@dominio.com
+```
+Si la app no está en `http://localhost/control-horario/`, añade su URL al final. Arranca solo al iniciar sesión en el Mac. **Repite el comando después de actualizar el código**; para quitarlo, `instalar.php --quitar`.
+
+- **Al conectar** (cuando el otro equipo acepta) se guarda la hora y se abre el temporizador ya en marcha, pidiendo el cliente. Si ya te conectaste antes a ese equipo, propone el mismo cliente e Intro lo confirma.
+- **Mismo trabajo, varios equipos:** «Sumar aquí» une la conexión a un temporizador activo, sin crear otro fichaje (ni otro mínimo de 30 min).
+- **Al desconectar** el temporizador sigue, por si queda trabajo; aparece un botón para detenerlo a la hora exacta de la desconexión. Volver al mismo equipo en menos de 5 min cuenta como la misma conexión: no crea otro fichaje y, si habías detenido el temporizador, lo pone de nuevo en marcha (salvo que ya esté facturado).
+- **Sin cliente:** la conexión queda en «AnyDesk sin cliente» con sus horas, para asignarla después o descartarla con «No fichar».
+- Solo cuentan las conexiones que inicias tú: ni las entrantes ni las rechazadas. Si XAMPP está parado, se apuntan con su hora real cuando arranque.
+
+Comprobar qué detecta, sin guardar nada: `php scripts/anydesk/vigilar.php --simular`. Diario: `~/Library/Application Support/ControlHorario/vigilante.log`.
 
 ## 4. Cómo funciona el control de propiedad
 

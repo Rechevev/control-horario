@@ -47,6 +47,7 @@ require __DIR__ . '/csrf.php';
 require __DIR__ . '/auth.php';
 require __DIR__ . '/ownership.php';
 require __DIR__ . '/horario.php';
+require __DIR__ . '/anydesk.php';
 
 // --- CSRF: se valida en TODAS las peticiones POST, sin excepción --------------
 if (isPost() && !verifyCsrf($_POST['_csrf'] ?? null)) {

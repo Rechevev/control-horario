@@ -127,14 +127,16 @@ Conexión con FileMaker Server por su **Data API**. De momento solo comprueba el
 
 1. En la Admin Console de FileMaker Server: *Conectores > API de datos de FileMaker > Activado*. Hazlo cuando nadie más la esté usando, porque reinicia ese servicio.
 2. En la base, una cuenta solo para la web con el privilegio extendido `fmrest` y, de momento, acceso de **solo lectura**.
-3. En `config/config.php`, dentro del apartado de base de datos:
+3. Un certificado válido para el nombre del servidor. El que trae FileMaker es solo para pruebas y la conexión lo rechaza a propósito: por ella viajan la cuenta y la clave. Admin Console > *Configuración > Certificado SSL > Solicitar certificado de Let's Encrypt*. Con la validación **DNS** basta con añadir un registro TXT al dominio, sin abrir puertos; dura 90 días como mucho y se renueva a mano. Con la validación HTTP se renueva solo, pero necesita el puerto 80 accesible desde Internet.
+4. En `config/config.php`, dentro del apartado de base de datos:
 ```php
 const FM_SERVIDOR = 'https://filemaker.miempresa.com';
+const FM_IP       = '';                   // opcional: IP interna del servidor
 const FM_BASE     = 'NombreDelArchivo';   // sin .fmp12
 const FM_USUARIO  = 'web';
 const FM_CLAVE    = '…';
 ```
-4. En la terminal (no consulta ni cambia ningún registro):
+5. En la terminal (no consulta ni cambia ningún registro):
 ```bash
 /Applications/XAMPP/xamppfiles/bin/php scripts/filemaker/explorar.php
 ```

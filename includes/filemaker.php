@@ -5,6 +5,8 @@ declare(strict_types=1);
  * Conexión con FileMaker Server por su Data API (REST).
  * Se configura en config.php con FM_SERVIDOR, FM_BASE, FM_USUARIO y FM_CLAVE.
  * La cuenta de FileMaker necesita el privilegio extendido fmrest.
+ * FM_IP (opcional) fija la IP interna del servidor sin tocar /etc/hosts. El certificado
+ * se comprueba siempre contra el nombre de FM_SERVIDOR.
  */
 final class FileMakerError extends RuntimeException
 {
@@ -15,7 +17,7 @@ final class FileMaker
     private string $url;
     private ?string $token = null;
 
-    public function __construct(string $servidor, string $base, private string $usuario, private string $clave)
+    public function __construct(string $servidor, string $base, private string $usuario, private string $clave, private string $ip = '')
     {
         // La clave viaja en cada inicio de sesión: solo por HTTPS (http, únicamente en este mismo equipo)
         if (!preg_match('~^(https://|http://(localhost|127\.0\.0\.1)(:\d+)?(/|$))~i', $servidor)) {
@@ -32,7 +34,7 @@ final class FileMaker
 
     public static function desdeConfig(): self
     {
-        return new self(FM_SERVIDOR, FM_BASE, FM_USUARIO, FM_CLAVE);
+        return new self(FM_SERVIDOR, FM_BASE, FM_USUARIO, FM_CLAVE, defined('FM_IP') ? FM_IP : '');
     }
 
     /** Nombres de todas las presentaciones que ve la cuenta, también dentro de carpetas. */
@@ -91,7 +93,20 @@ final class FileMaker
         if ($cuerpo !== null) {
             curl_setopt($c, CURLOPT_POSTFIELDS, $cuerpo);
         }
+        if ($this->ip !== '') {
+            $u = parse_url($this->url);
+            $puerto = $u['port'] ?? ($u['scheme'] === 'https' ? 443 : 80);
+            curl_setopt($c, CURLOPT_RESOLVE, ["{$u['host']}:$puerto:{$this->ip}"]);
+        }
+        // En macOS, las autoridades del sistema: las que trae XAMPP pueden estar anticuadas
+        if (PHP_OS_FAMILY === 'Darwin' && !ini_get('curl.cainfo') && is_readable('/etc/ssl/cert.pem')) {
+            curl_setopt($c, CURLOPT_CAINFO, '/etc/ssl/cert.pem');
+        }
         $txt = curl_exec($c);
+        if (in_array(curl_errno($c), [51, 60], true)) {
+            throw new FileMakerError('El certificado del servidor FileMaker no es válido para ' . parse_url($this->url, PHP_URL_HOST)
+                . ', así que no se ha enviado la clave. Instala uno en la Admin Console (ver README). Detalle: ' . curl_error($c));
+        }
         if ($txt === false) {
             throw new FileMakerError('No se pudo conectar con FileMaker: ' . curl_error($c));
         }

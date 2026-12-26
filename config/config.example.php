@@ -28,6 +28,7 @@ const DB_PASS    = '';
 
 // --- FileMaker (opcional, Data API) ------------------------------------------
 const FM_SERVIDOR = '';               // p. ej. 'https://filemaker.miempresa.com'
+const FM_IP       = '';               // opcional: IP interna, si el nombre no lleva a ella desde aquí
 const FM_BASE     = '';               // nombre del archivo, sin .fmp12
 const FM_USUARIO  = '';               // cuenta con el privilegio extendido fmrest
 const FM_CLAVE    = '';

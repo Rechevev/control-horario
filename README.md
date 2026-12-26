@@ -87,7 +87,7 @@ Si la app no está en `http://localhost/control-horario/`, añade su URL al fina
 
 - **Al conectar** (cuando el otro equipo acepta) se guarda la hora y se abre el temporizador ya en marcha, pidiendo el cliente. Si ya te conectaste antes a ese equipo, propone el mismo cliente e Intro lo confirma.
 - **Mismo trabajo, varios equipos:** «Sumar aquí» une la conexión a un temporizador activo, sin crear otro fichaje (ni otro mínimo de 30 min).
-- **Al desconectar** el temporizador sigue, por si queda trabajo; aparece un botón para detenerlo a la hora exacta de la desconexión. Volver al mismo equipo en menos de 5 min cuenta como la misma conexión.
+- **Al desconectar** el temporizador sigue, por si queda trabajo; aparece un botón para detenerlo a la hora exacta de la desconexión. Volver al mismo equipo en menos de 5 min cuenta como la misma conexión: no crea otro fichaje y, si habías detenido el temporizador, lo pone de nuevo en marcha (salvo que ya esté facturado).
 - **Sin cliente:** la conexión queda en «AnyDesk sin cliente» con sus horas, para asignarla después o descartarla con «No fichar».
 - Solo cuentan las conexiones que inicias tú: ni las entrantes ni las rechazadas. Si XAMPP está parado, se apuntan con su hora real cuando arranque.
 

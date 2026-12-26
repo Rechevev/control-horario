@@ -117,35 +117,48 @@ function procesarCola(array &$estado, int $usuario, string $url, callable $guard
         if ($fila['fichaje_id'] === null) {
             abrirNavegador($url . 'temporizador.php?conexion=' . $id);
             notificar('Temporizador en marcha', 'Conexión con ' . $fila['direccion'] . '. Elige el cliente en el navegador.');
+        } elseif ($fila['reabierto']) {
+            abrirNavegador($url . 'temporizador.php?id=' . $fila['fichaje_id']);
+            notificar('Reconexión con ' . $fila['direccion'], 'El temporizador que habías detenido vuelve a contar.');
         } else {
             notificar('Reconexión con ' . $fila['direccion'], 'Sigue contando en el mismo temporizador.');
         }
     }
 }
 
-/** Crea la conexión o reabre la que se acaba de cortar. Repetirla no la duplica. */
+/**
+ * Crea la conexión o reabre la que se acaba de cortar. Repetirla no la duplica.
+ * Si entretanto se detuvo su temporizador, vuelve a ponerlo en marcha: así una
+ * reconexión no genera otro fichaje (ni otro mínimo). Uno ya facturado no se toca.
+ */
 function apuntarInicio(PDO $pdo, int $usuario, string $direccion, string $hora): array
 {
     $st = $pdo->prepare(
-        'SELECT x.id, x.fichaje_id
+        'SELECT x.id, x.fichaje_id, f.fin AS fichaje_fin
            FROM conexiones_anydesk x
       LEFT JOIN fichajes f ON f.id = x.fichaje_id
           WHERE x.usuario_id = :u AND x.direccion = :d AND x.descartada = 0 AND x.inicio <= :i
             AND (x.fin IS NULL OR x.fin >= :limite)
-            AND (x.fichaje_id IS NULL OR f.fin IS NULL)
+            AND (x.fichaje_id IS NULL OR f.fin IS NULL OR (f.fin >= :limite2 AND f.facturado = 0))
           ORDER BY x.inicio DESC LIMIT 1'
     );
     $limite = date('Y-m-d H:i:s', strtotime($hora) - RECONEXION_MIN * 60);
-    $st->execute([':u' => $usuario, ':d' => $direccion, ':i' => $hora, ':limite' => $limite]);
+    $st->execute([':u' => $usuario, ':d' => $direccion, ':i' => $hora, ':limite' => $limite, ':limite2' => $limite]);
     if ($x = $st->fetch()) {
+        $reabierto = $x['fichaje_fin'] !== null;
+        $pdo->beginTransaction();
         $pdo->prepare('UPDATE conexiones_anydesk SET fin = NULL WHERE id = :id')->execute([':id' => $x['id']]);
-        return ['id' => (int) $x['id'], 'fichaje_id' => $x['fichaje_id']];
+        if ($reabierto) {
+            $pdo->prepare('UPDATE fichajes SET fin = NULL WHERE id = :id')->execute([':id' => $x['fichaje_id']]);
+        }
+        $pdo->commit();
+        return ['id' => (int) $x['id'], 'fichaje_id' => $x['fichaje_id'], 'reabierto' => $reabierto];
     }
     $pdo->prepare(
         'INSERT INTO conexiones_anydesk (usuario_id, direccion, inicio) VALUES (:u, :d, :i)
          ON DUPLICATE KEY UPDATE id = LAST_INSERT_ID(id)'
     )->execute([':u' => $usuario, ':d' => $direccion, ':i' => $hora]);
-    return ['id' => (int) $pdo->lastInsertId(), 'fichaje_id' => null];
+    return ['id' => (int) $pdo->lastInsertId(), 'fichaje_id' => null, 'reabierto' => false];
 }
 
 function apuntarFin(PDO $pdo, int $id, string $hora): void

@@ -26,6 +26,12 @@ const DB_NAME    = 'control_horario';
 const DB_USER    = 'root';
 const DB_PASS    = '';
 
+// --- FileMaker (opcional, Data API) ------------------------------------------
+const FM_SERVIDOR = '';               // p. ej. 'https://filemaker.miempresa.com'
+const FM_BASE     = '';               // nombre del archivo, sin .fmp12
+const FM_USUARIO  = '';               // cuenta con el privilegio extendido fmrest
+const FM_CLAVE    = '';
+
 // --- Seguridad -------------------------------------------------------------
 const SESSION_NAME        = 'control_horario_sid';
 const SESSION_IDLE_MIN    = 120;      // cierre de sesión por inactividad (minutos)

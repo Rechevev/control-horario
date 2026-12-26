@@ -27,6 +27,7 @@ control-horario/
 │   ├── bootstrap.php, db.php, csrf.php, auth.php, ownership.php, helpers.php   ← plantilla
 │   ├── horario.php             ← funciones del control horario (duraciones, catálogo, totales, filtros)
 │   ├── bonos.php               ← tipos de intervención, reparto en bonos y albaranes
+│   ├── filemaker.php           ← conexión con FileMaker (Data API)
 │   ├── importar.php            ← lectura de CSV y XLSX sin librerías
 │   ├── anydesk.php             ← conexiones de AnyDesk en la web (pendientes, cliente habitual)
 │   └── anydesk_registro.php    ← interpreta el registro anydesk.trace
@@ -48,6 +49,7 @@ control-horario/
 │   └── migracion_003_bonos.sql           ← tipos de intervención, bonos y albaranes
 └── scripts/
     ├── crear_admin.php
+    ├── filemaker/explorar.php  ← comprueba la conexión y lista presentaciones y campos
     └── anydesk/                ← vigilante para macOS: instalar.php, vigilar.php, comun.php
 ```
 
@@ -119,6 +121,23 @@ Si la app no está en `http://localhost/control-horario/`, añade su URL al fina
 - Solo cuentan las conexiones que inicias tú: ni las entrantes ni las rechazadas. Si XAMPP está parado, se apuntan con su hora real cuando arranque.
 
 Comprobar qué detecta, sin guardar nada: `php scripts/anydesk/vigilar.php --simular`. Diario: `~/Library/Application Support/ControlHorario/vigilante.log`.
+
+### FileMaker
+Conexión con FileMaker Server por su **Data API**. De momento solo comprueba el acceso y enseña los nombres de presentaciones y campos; la consulta del saldo de los bonos se añadirá con esos nombres.
+
+1. En la Admin Console de FileMaker Server: *Conectores > API de datos de FileMaker > Activado*. Hazlo cuando nadie más la esté usando, porque reinicia ese servicio.
+2. En la base, una cuenta solo para la web con el privilegio extendido `fmrest` y, de momento, acceso de **solo lectura**.
+3. En `config/config.php`, dentro del apartado de base de datos:
+```php
+const FM_SERVIDOR = 'https://filemaker.miempresa.com';
+const FM_BASE     = 'NombreDelArchivo';   // sin .fmp12
+const FM_USUARIO  = 'web';
+const FM_CLAVE    = '…';
+```
+4. En la terminal (no consulta ni cambia ningún registro):
+```bash
+/Applications/XAMPP/xamppfiles/bin/php scripts/filemaker/explorar.php
+```
 
 ## 4. Cómo funciona el control de propiedad
 

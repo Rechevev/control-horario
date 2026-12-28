@@ -139,7 +139,9 @@ const FM_CLAVE    = '…';
 5. En la terminal (no consulta ni cambia ningún registro):
 ```bash
 /Applications/XAMPP/xamppfiles/bin/php scripts/filemaker/explorar.php
+/Applications/XAMPP/xamppfiles/bin/php scripts/filemaker/explorar.php "Bonos" "Albaranes"
 ```
+Sin nombres, lista los archivos del servidor e indica en cuáles entra la cuenta. Con nombres, enseña sus presentaciones y campos. Si la solución está repartida en varios archivos, la cuenta (mismo nombre y clave, con `fmrest`) tiene que existir en cada uno que se vaya a consultar.
 
 ## 4. Cómo funciona el control de propiedad
 

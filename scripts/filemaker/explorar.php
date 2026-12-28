@@ -1,10 +1,10 @@
 <?php
 /**
- * Comprueba la conexión con FileMaker y enseña los nombres de presentaciones y campos.
+ * Comprueba la conexión con FileMaker y enseña los nombres de archivos, presentaciones y campos.
  * Solo lee la estructura: no consulta ni modifica ningún registro.
  *
- *   php scripts/filemaker/explorar.php                       presentaciones, y campos de las de bonos, albaranes y partes
- *   php scripts/filemaker/explorar.php "Bonos" "Albaranes"   campos de esas presentaciones
+ *   php scripts/filemaker/explorar.php                       archivos del servidor y si la cuenta entra en ellos
+ *   php scripts/filemaker/explorar.php "Bonos" "Albaranes"   presentaciones y campos de esos archivos
  */
 declare(strict_types=1);
 
@@ -29,31 +29,47 @@ function lineaCampo(array $c): string
     return "  - {$c['name']} (" . ($tipo[$c['result'] ?? ''] ?? $c['result'] ?? '?') . "$clase)\n";
 }
 
-try {
-    $fm = FileMaker::desdeConfig();
-    $elegidas = array_slice($argv, 1);
-    if (!$elegidas) {
-        $todas = $fm->presentaciones();
-        echo 'Conexión correcta. ' . count($todas) . " presentaciones:\n";
-        foreach ($todas as $p) {
-            echo "  $p\n";
-        }
-        $elegidas = preg_grep('/bono|albar|parte|tarifa/iu', $todas);
-    }
-    foreach ($elegidas as $p) {
-        echo "\n=== $p ===\n";
+/** Todas las presentaciones de un archivo con sus campos. */
+function mostrarArchivo(FileMaker $fm): void
+{
+    foreach ($fm->presentaciones() as $p) {
+        echo "\n--- $p\n";
         try {
             $d = $fm->campos($p);
         } catch (FileMakerError $ex) {
             echo '  ' . $ex->getMessage() . "\n";
             continue;
         }
-        echo implode('', array_map('lineaCampo', $d['campos']));
+        echo $d['campos'] ? implode('', array_map('lineaCampo', $d['campos'])) : "  (sin campos)\n";
         foreach ($d['portales'] as $nombre => $campos) {
             echo "  Portal «{$nombre}»:\n" . implode('', array_map(fn ($c) => '  ' . lineaCampo($c), $campos));
         }
     }
-    $fm->cerrar();
+}
+
+$elegidos = array_slice($argv, 1);
+try {
+    $archivos = $elegidos ?: FileMaker::desdeConfig()->archivos();
 } catch (FileMakerError $ex) {
     exit($ex->getMessage() . "\n");
+}
+if (!$elegidos) {
+    echo 'Conexión correcta. ' . count($archivos) . " archivos con la Data API disponible:\n";
+}
+foreach ($archivos as $archivo) {
+    try {
+        $fm = FileMaker::desdeConfig($archivo);
+        if ($elegidos) {
+            echo "\n=== $archivo ===\n";
+            mostrarArchivo($fm);
+        } else {
+            echo "  $archivo: " . count($fm->presentaciones()) . " presentaciones\n";
+        }
+        $fm->cerrar();
+    } catch (FileMakerError $ex) {      // un archivo sin acceso no impide ver los demás
+        echo ($elegidos ? '  ' : "  $archivo: ") . $ex->getMessage() . "\n";
+    }
+}
+if (!$elegidos) {
+    echo "\nPara ver los campos: php scripts/filemaker/explorar.php \"Archivo 1\" \"Archivo 2\"\n";
 }

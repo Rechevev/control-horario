@@ -4,6 +4,8 @@ declare(strict_types=1);
 /**
  * Conexión con FileMaker Server por su Data API (REST).
  * Se configura en config.php con FM_SERVIDOR, FM_BASE, FM_USUARIO y FM_CLAVE.
+ * Cada archivo de FileMaker es una conexión aparte: FM_BASE es el de por defecto y
+ * desdeConfig('Otro archivo') abre otro con la misma cuenta, que debe existir en él.
  * La cuenta de FileMaker necesita el privilegio extendido fmrest.
  * FM_IP (opcional) fija la IP interna del servidor sin tocar /etc/hosts. El certificado
  * se comprueba siempre contra el nombre de FM_SERVIDOR.
@@ -15,6 +17,7 @@ final class FileMakerError extends RuntimeException
 final class FileMaker
 {
     private string $url;
+    private string $base;
     private ?string $token = null;
 
     public function __construct(string $servidor, string $base, private string $usuario, private string $clave, private string $ip = '')
@@ -23,7 +26,8 @@ final class FileMaker
         if (!preg_match('~^(https://|http://(localhost|127\.0\.0\.1)(:\d+)?(/|$))~i', $servidor)) {
             throw new FileMakerError('FM_SERVIDOR debe empezar por https://');
         }
-        $this->url = rtrim($servidor, '/') . '/fmi/data/vLatest/databases/' . rawurlencode($base);
+        $this->url = rtrim($servidor, '/') . '/fmi/data/vLatest/databases';
+        $this->base = '/' . rawurlencode($base);
     }
 
     /** ¿Está rellena la configuración? */
@@ -32,9 +36,16 @@ final class FileMaker
         return defined('FM_SERVIDOR') && FM_SERVIDOR !== '' && defined('FM_BASE') && defined('FM_USUARIO') && defined('FM_CLAVE');
     }
 
-    public static function desdeConfig(): self
+    public static function desdeConfig(string $archivo = FM_BASE): self
     {
-        return new self(FM_SERVIDOR, FM_BASE, FM_USUARIO, FM_CLAVE, defined('FM_IP') ? FM_IP : '');
+        return new self(FM_SERVIDOR, $archivo, FM_USUARIO, FM_CLAVE, defined('FM_IP') ? FM_IP : '');
+    }
+
+    /** Archivos del servidor accesibles por la Data API (sin abrir sesión en ninguno). */
+    public function archivos(): array
+    {
+        $r = $this->enviar('GET', '', [$this->basica()]);
+        return array_column($r['databases'] ?? [], 'name');
     }
 
     /** Nombres de todas las presentaciones que ve la cuenta, también dentro de carpetas. */
@@ -67,17 +78,22 @@ final class FileMaker
         if ($this->token !== null) {
             $token = $this->token;
             $this->token = null;
-            $this->enviar('DELETE', '/sessions/' . rawurlencode($token), []);
+            $this->enviar('DELETE', $this->base . '/sessions/' . rawurlencode($token), []);
         }
     }
 
     private function pedir(string $metodo, string $ruta): array
     {
         if ($this->token === null) {
-            $r = $this->enviar('POST', '/sessions', ['Authorization: Basic ' . base64_encode($this->usuario . ':' . $this->clave)], '{}');
+            $r = $this->enviar('POST', $this->base . '/sessions', [$this->basica()], '{}');
             $this->token = $r['token'] ?? throw new FileMakerError('FileMaker no devolvió la sesión.');
         }
-        return $this->enviar($metodo, $ruta, ['Authorization: Bearer ' . $this->token]);
+        return $this->enviar($metodo, $this->base . $ruta, ['Authorization: Bearer ' . $this->token]);
+    }
+
+    private function basica(): string
+    {
+        return 'Authorization: Basic ' . base64_encode($this->usuario . ':' . $this->clave);
     }
 
     private function enviar(string $metodo, string $ruta, array $cabeceras, ?string $cuerpo = null): array
@@ -118,8 +134,8 @@ final class FileMaker
         $m = $json['messages'][0];
         if ((string) $m['code'] !== '0') {
             $ayuda = match ((string) $m['code']) {
-                '212' => ' Usuario o clave incorrectos, o la cuenta no tiene el privilegio extendido fmrest.',
-                '802' => ' Comprueba el nombre de la base (FM_BASE) y que esté abierta en el servidor.',
+                '212' => ' Usuario o clave incorrectos, o la cuenta no existe en este archivo o no tiene el privilegio extendido fmrest.',
+                '802' => ' Comprueba el nombre del archivo y que esté abierto en el servidor.',
                 '105' => ' Esa presentación no existe.',
                 default => '',
             };

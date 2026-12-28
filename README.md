@@ -143,6 +143,8 @@ const FM_CLAVE    = '…';
 ```
 Sin nombres, lista los archivos del servidor e indica en cuáles entra la cuenta. Con nombres, enseña sus presentaciones y campos. Si la solución está repartida en varios archivos, la cuenta (mismo nombre y clave, con `fmrest`) tiene que existir en cada uno que se vaya a consultar.
 
+`php scripts/filemaker/comprobar.php` lee los bonos y las tarifas planas y enseña recuentos: si `horasTotales` coincide con la suma de sus líneas, qué significan los estados, la numeración y los id de técnico. No cambia nada ni enseña nombres, descripciones o importes.
+
 ## 4. Cómo funciona el control de propiedad
 
 | Situación | Qué hace la plantilla |

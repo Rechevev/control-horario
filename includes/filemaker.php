@@ -72,6 +72,34 @@ final class FileMaker
         return ['campos' => $r['fieldMetaData'] ?? [], 'portales' => $r['portalMetaData'] ?? []];
     }
 
+    /**
+     * Recorre todos los registros de una presentación, por páginas. Solo lectura.
+     * Cada uno: ['fieldData' => [...], 'portalData' => [portal => [...]], 'recordId' => ...]
+     * Solo trae las líneas de $portal (hasta 1000 por registro), o ninguna si se omite.
+     */
+    public function registros(string $presentacion, ?string $portal = null): Generator
+    {
+        $pagina = 100;
+        $opciones = ['portal' => json_encode($portal === null ? [] : [$portal], JSON_UNESCAPED_UNICODE)];
+        if ($portal !== null) {
+            $opciones["_limit.$portal"] = 1000;
+        }
+        $desde = 1;
+        do {
+            try {
+                $r = $this->pedir('GET', '/layouts/' . rawurlencode($presentacion) . '/records?'
+                    . http_build_query(['_offset' => $desde, '_limit' => $pagina] + $opciones, '', '&', PHP_QUERY_RFC3986));
+            } catch (FileMakerError $ex) {
+                if (in_array($ex->getCode(), [101, 401], true)) {      // no hay (más) registros
+                    return;
+                }
+                throw $ex;
+            }
+            yield from $r['data'] ?? [];
+            $desde += $pagina;
+        } while (count($r['data'] ?? []) === $pagina);
+    }
+
     /** Cierra la sesión en el servidor (si no, ocupa una conexión hasta que caduca). */
     public function cerrar(): void
     {
@@ -139,7 +167,7 @@ final class FileMaker
                 '105' => ' Esa presentación no existe.',
                 default => '',
             };
-            throw new FileMakerError("FileMaker, error {$m['code']}: " . ($m['message'] ?? '') . '.' . $ayuda);
+            throw new FileMakerError("FileMaker, error {$m['code']}: " . ($m['message'] ?? '') . '.' . $ayuda, (int) $m['code']);
         }
         return $json['response'] ?? [];
     }

@@ -32,6 +32,7 @@ const FM_IP       = '';               // opcional: IP interna, si el nombre no l
 const FM_BASE     = '';               // nombre del archivo, sin .fmp12
 const FM_USUARIO  = '';               // cuenta con el privilegio extendido fmrest
 const FM_CLAVE    = '';
+const FM_BONOS    = false;            // true: los bonos y tarifas planas se leen de FileMaker
 
 // --- Seguridad -------------------------------------------------------------
 const SESSION_NAME        = 'control_horario_sid';

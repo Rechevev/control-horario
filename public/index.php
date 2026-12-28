@@ -73,7 +73,7 @@ require __DIR__ . '/../templates/header.php';
     <span class="stat-icon warn"><?= icon('euro') ?></span>
     <span class="stat-body"><small>Pendiente de facturar</small><strong><?= e(dinero($res['pendiente'])) ?></strong></span>
   </a>
-  <?php if ($albPend['n'] > 0): ?>
+  <?php if ($albPend['n'] > 0 && !fmActivo()): ?>
   <a class="stat" href="albaranes.php?estado=pendientes">
     <span class="stat-icon warn"><?= icon('file') ?></span>
     <span class="stat-body"><small>Albaranes sin facturar</small><strong><?= (int) $albPend['n'] ?></strong><small><?= e(dinero($albPend['importe'])) ?></small></span>

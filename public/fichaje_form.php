@@ -70,6 +70,11 @@ if (isPost()) {
         }
         completarTarifaProyecto($proyectoId, $coste);
         $tipo = tipoPost($clienteId);
+        if ($editar && fichajeAnotado((int) $f['id']) && ($tipo !== $f['tipo'] || $clienteId !== (int) $f['cliente_id'] || !$fin
+            || segundosFacturables(strtotime($fin) - strtotime($inicio)) !== segundosFacturables(strtotime($f['fin']) - strtotime($f['inicio'])))) {
+            flash('warning', AVISO_ANOTADO);
+            redirect('fichaje_form.php?id=' . (int) $f['id']);
+        }
         $facturado = facturadoSegunTipo($tipo, $v['facturado'], $editar ? $f : null);
         $datos = [
             ':t' => $tipo, ':u' => $v['usuario_id'], ':c' => $clienteId, ':p' => $proyectoId, ':d' => $v['descripcion'] ?: null,

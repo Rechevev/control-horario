@@ -22,20 +22,6 @@ if (!FileMaker::configurado()) {
 }
 defined('APP_TZ') && date_default_timezone_set(APP_TZ);
 
-/** Número de FileMaker, que puede llegar como número, texto con coma o vacío (null). */
-function numero(mixed $v): ?float
-{
-    $v = str_replace(',', '.', trim((string) $v));
-    return is_numeric($v) ? round((float) $v, 2) : null;
-}
-
-/** La Data API da las fechas en MM/dd/yyyy. */
-function dia(mixed $v): ?string
-{
-    $d = DateTime::createFromFormat('!m/d/Y', trim((string) $v));
-    return $d ? $d->format('Y-m-d') : null;
-}
-
 function sumar(array &$cuenta, string $clave): void
 {
     $cuenta[$clave] = ($cuenta[$clave] ?? 0) + 1;
@@ -59,16 +45,16 @@ function comprobarLineas(array $r, string $portal, string $num, array &$x): void
     $lineas = $r['portalData'][$portal] ?? [];
     $suma = 0.0;
     foreach ($lineas as $l) {
-        $h = numero($l["$portal::HoraTrabajo"] ?? '');
+        $h = FileMaker::numero($l["$portal::HoraTrabajo"] ?? '');
         $suma += $h ?? 0;
         sumar($x['fracciones'], $h === null ? 'sin horas' : (fmod($h * 2, 1.0) == 0 ? 'múltiplo de media hora' : 'otra fracción'));
         $t = trim((string) ($l["$portal::id_Tecnico"] ?? ''));
-        $f = dia($l["$portal::FechaTrabajo"] ?? '') ?? '';
+        $f = FileMaker::fecha($l["$portal::FechaTrabajo"] ?? '') ?? '';
         $x['tecnicos'][$t]['n'] = ($x['tecnicos'][$t]['n'] ?? 0) + 1;
         $x['tecnicos'][$t]['ultima'] = max($x['tecnicos'][$t]['ultima'] ?? '', $f);
         sumar($x['firma'], trim((string) ($l["$portal::FirmaCliente"] ?? '')) === '' ? 'vacía' : 'rellena');
     }
-    $total = numero($r['fieldData']['HorasTotales'] ?? $r['fieldData']['horasTotales'] ?? '') ?? 0.0;
+    $total = FileMaker::numero($r['fieldData']['HorasTotales'] ?? $r['fieldData']['horasTotales'] ?? '') ?? 0.0;
     if (count($lineas) >= 1000) {
         sumar($x['cuadre'], 'demasiadas líneas para comprobarlo');
     } elseif (abs($total - $suma) < 0.01) {
@@ -106,8 +92,8 @@ function comprobarBonos(FileMaker $fm): void
         $n++;
         $c = $r['fieldData'];
         $num = trim((string) $c['numeroBono']);
-        $limite = numero($c['LimiteHorasBono']);
-        $saldo = ($limite ?? 0) - (numero($c['horasTotales']) ?? 0);
+        $limite = FileMaker::numero($c['LimiteHorasBono']);
+        $saldo = ($limite ?? 0) - (FileMaker::numero($c['horasTotales']) ?? 0);
         $cliente = trim((string) $c['id_Cliente']);
         sumar($limites, $limite === null ? 'sin límite' : "$limite h");
         sumar($estados, 'isEstadoBono = ' . (trim((string) $c['isEstadoBono']) === '' ? '(vacío)' : trim((string) $c['isEstadoBono']))
@@ -146,7 +132,7 @@ function comprobarTarifas(FileMaker $fm): void
     foreach ($fm->registros('TarifasPlanas', 'TarifaPlana_Lineas') as $r) {
         $n++;
         $c = $r['fieldData'];
-        [$ini, $fin] = [dia($c['FechaInicio']), dia($c['FechaFinalizacion'])];
+        [$ini, $fin] = [FileMaker::fecha($c['FechaInicio']), FileMaker::fecha($c['FechaFinalizacion'])];
         $vigente = $ini !== null && $ini <= $hoy && ($fin === null || $fin >= $hoy);
         sumar($estados, 'isEstadoTarifa = ' . (trim((string) $c['isEstadoTarifa']) === '' ? '(vacío)' : trim((string) $c['isEstadoTarifa']))
             . ($vigente ? ', vigente hoy' : ', fuera de fechas') . ($fin === null ? ' (sin fecha final)' : ''));

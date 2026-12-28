@@ -34,7 +34,7 @@ $__selector = empty($sinSelector);
       <span class="nav-section">Contratos</span>
       <a href="bonos.php" class="<?= navActive('bonos.php', 'bono.php', 'bono_form.php') ?>"><?= icon('ticket') ?>Bonos de horas</a>
       <a href="tarifas_planas.php" class="<?= navActive('tarifas_planas.php') ?>"><?= icon('repeat') ?>Tarifas planas</a>
-      <a href="albaranes.php" class="<?= navActive('albaranes.php', 'albaran.php') ?>"><?= icon('file') ?>Albaranes</a>
+      <?php if (!fmActivo()): ?><a href="albaranes.php" class="<?= navActive('albaranes.php', 'albaran.php') ?>"><?= icon('file') ?>Albaranes</a><?php endif; ?>
 
       <?php if (isAdmin()): ?>
         <span class="nav-section">Administración</span>

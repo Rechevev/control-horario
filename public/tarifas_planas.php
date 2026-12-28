@@ -39,7 +39,7 @@ if ($cli) {
            FROM clientes c
       LEFT JOIN (SELECT f.cliente_id, COUNT(*) AS partes, SUM($seg) AS real_seg, SUM($fac) AS fac_seg
                    FROM fichajes f WHERE $filtro GROUP BY f.cliente_id) h ON h.cliente_id = c.id
-          WHERE h.partes > 0 OR (c.tipo_habitual = 'tarifa_plana' AND c.activo = 1)
+          WHERE h.partes > 0 OR ((c.tipo_habitual = 'tarifa_plana'" . (fmActivo() ? ' OR c.fm_tarifa = 1' : '') . ") AND c.activo = 1)
           ORDER BY fac_seg DESC, c.nombre",
         $params + $rango
     )->fetchAll();

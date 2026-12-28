@@ -16,6 +16,13 @@ $volver = destinoVolver($_GET['volver'] ?? '', 'temporizador.php');
 if ($f['fin'] === null) {
     redirect("temporizador.php?id=$id");
 }
+if (fichajeAnotado($id)) {
+    flash('warning', AVISO_ANOTADO);
+    redirect($volver);
+}
+// Con FileMaker activo se mira allí cómo están el bono y la tarifa plana en este momento
+$fm = fmActivo();
+$avisoFm = $fm ? sincronizarBonos($cid) : null;
 $errores = [];
 $tipo = $f['tipo'];
 $decision = $f['exceso_aparte'] ? 'aparte' : '';
@@ -38,6 +45,12 @@ if (isPost()) {
     }
     if ($coste === false) {
         $errores['coste'] = 'Escribe un importe válido, por ejemplo 45,00.';
+    }
+    if ($fm && $tipo === 'bono' && $avisoFm !== null && $decision !== 'aparte') {
+        $errores['tipo'] = 'No se puede descontar del bono sin leerlo antes. El tiempo ya está guardado: puedes cerrarla más tarde.';
+    }
+    if ($fm && $decision === 'nuevo') {
+        $decision = '';
     }
     if (!$errores) {
         [$guard, $gp] = writeGuard();
@@ -83,12 +96,20 @@ $prev = previsionBono($f);
 $cobro = cobroCliente($cid);
 $habia = $cobro['saldo'] + array_sum(array_column(consumosDeFichaje($id), 'minutos'));   // antes de esta intervención
 $seg = strtotime($f['fin']) - strtotime($f['inicio']);
+$tarifa = 'Incluida en su cuota. Se añade a sus partes del mes.';
+if ($fm && $avisoFm === null) {
+    try {
+        $tarifa = textoTarifas(tarifasAbiertas($cid));
+    } catch (FileMakerError) {
+        $tarifa = 'Incluida en su cuota. No se ha podido leer su tarifa de FileMaker.';
+    }
+}
 $explica = [
     'facturable'   => 'Queda pendiente de facturar.',
     'garantia'     => 'Cuenta como tiempo trabajado, sin coste para el cliente.',
-    'tarifa_plana' => 'Incluida en su cuota. Se añade a sus partes del mes.',
+    'tarifa_plana' => $tarifa,
     'bono'         => $habia > 0 ? 'Tenía ' . horasMin($habia) . ' antes de esta intervención.'
-                      : ($cobro['bonos'] ? 'Su bono está agotado.' : 'Este cliente todavía no tiene ningún bono.'),
+                      : ($cobro['bonos'] ? 'Su bono está agotado.' : ($fm ? 'No tiene ningún bono abierto en FileMaker.' : 'Este cliente todavía no tiene ningún bono.')),
 ];
 // Si el exceso ya se facturó, no hay nada que decidir
 $preguntar = $prev['falta'] > 0 && !($f['tipo'] === 'bono' && $f['facturado']);
@@ -109,6 +130,10 @@ require __DIR__ . '/../templates/header.php';
     </div>
   </div>
 
+  <?php if ($avisoFm !== null): ?>
+    <div class="alert alert-warning"><?= e($avisoFm) ?>
+      <?php if (isAdmin()): ?><a href="cliente_form.php?id=<?= $cid ?>">Ficha del cliente</a><?php endif; ?></div>
+  <?php endif; ?>
   <form method="post" class="form cierre-form" id="cierre-form">
     <?= csrfField() ?>
     <fieldset>
@@ -127,7 +152,7 @@ require __DIR__ . '/../templates/header.php';
     <fieldset class="panel-bono" data-panel="bono">
       <ul class="reparto">
         <?php foreach ($prev['reparto'] as $r): ?>
-          <li><span><?= e($r['codigo']) ?> <span class="muted">· tenía <?= e(horasMin($r['saldo'])) ?></span></span>
+          <li><span><?= $fm ? 'Bono ' : '' ?><?= e($r['codigo']) ?> <span class="muted">· tenía <?= e(horasMin($r['saldo'])) ?></span></span>
             <strong><?= $r['minutos'] === $r['saldo'] ? 'se completa con ' : 'se descuentan ' ?><?= e(horasMin($r['minutos'])) ?></strong></li>
         <?php endforeach; ?>
         <?php if ($prev['falta'] > 0): ?>
@@ -135,25 +160,28 @@ require __DIR__ . '/../templates/header.php';
         <?php endif; ?>
       </ul>
       <?php if ($preguntar): $n = $prev['nuevos']; ?>
-        <p class="pregunta">¿Crear <?= $n === 1 ? 'un bono nuevo' : "$n bonos nuevos" ?> de <?= e(horasMin(BONO_HORAS * 60)) ?>?</p>
+        <?php if ($fm): ?>
+          <p class="pregunta">Faltan <?= e(horasMin($prev['falta'])) ?> de bono</p>
+          <p class="hint">Si el cliente quiere otro, créalo en FileMaker con su albarán y <a href="<?= e(urlWith([])) ?>">vuelve a comprobarlo</a>. El tiempo ya está guardado.</p>
+        <?php else: ?><p class="pregunta">¿Crear <?= $n === 1 ? 'un bono nuevo' : "$n bonos nuevos" ?> de <?= e(horasMin(BONO_HORAS * 60)) ?>?</p><?php endif; ?>
         <div class="opciones">
-          <label class="opcion">
+          <?php if (!$fm): ?><label class="opcion">
             <input type="radio" name="decision" value="nuevo" required <?= $decision === 'nuevo' ? 'checked' : '' ?>>
             <span><strong>Sí, crear <?= $n === 1 ? 'bono y albarán' : 'bonos y albaranes' ?></strong>
               <small>Tras descontar <?= e(horasMin($prev['falta'])) ?>, quedan <?= e(horasMin($n * BONO_HORAS * 60 - $prev['falta'])) ?>.</small></span>
-          </label>
+          </label><?php endif; ?>
           <label class="opcion">
             <input type="radio" name="decision" value="aparte" required <?= $decision === 'aparte' ? 'checked' : '' ?>>
-            <span><strong>No, facturar aparte</strong><small>Pendiente de facturar: <?= e(horasMin($prev['falta'])) ?>.</small></span>
+            <span><strong><?= $fm ? 'Facturar aparte' : 'No, facturar aparte' ?></strong><small>Pendiente de facturar: <?= e(horasMin($prev['falta'])) ?>.</small></span>
           </label>
         </div>
-        <fieldset class="panel-campo" data-panel="bono" data-decision="nuevo">
+        <?php if (!$fm): ?><fieldset class="panel-campo" data-panel="bono" data-decision="nuevo">
           <div class="field">
             <label for="importe_bono">Importe <?= $n === 1 ? 'del bono' : 'de cada bono' ?> <span class="muted">(opcional)</span></label>
             <div class="input-suffix"><input id="importe_bono" name="importe_bono" value="<?= e($importeTxt) ?>" inputmode="decimal" placeholder="0,00"><span>€</span></div>
             <?php if (isset($errores['importe'])): ?><small class="error"><?= e($errores['importe']) ?></small><?php endif; ?>
           </div>
-        </fieldset>
+        </fieldset><?php endif; ?>
       <?php endif; ?>
     </fieldset>
 

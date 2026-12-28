@@ -106,14 +106,15 @@ function marcarFacturado(int $fichajeId, bool $valor): bool
 /** Tipo que se propone (SQL): el de su ficha y, si es automático, bono si ha tenido alguno. */
 function sqlTipoSugerido(string $alias = 'c'): string
 {
-    return "COALESCE($alias.tipo_habitual, IF(EXISTS (SELECT 1 FROM bonos bs WHERE bs.cliente_id = $alias.id AND bs.activo = 1), 'bono', 'facturable'))";
+    return "COALESCE($alias.tipo_habitual, IF(EXISTS (SELECT 1 FROM bonos bs WHERE bs.cliente_id = $alias.id AND bs.activo = 1 AND " . sqlBonoValido('bs') . "), 'bono', "
+        . (fmActivo() ? "IF($alias.fm_tarifa = 1, 'tarifa_plana', 'facturable')" : "'facturable'") . '))';
 }
 
 /** Minutos libres en los bonos activos del cliente (SQL). */
 function sqlSaldoCliente(string $alias = 'c'): string
 {
     return "COALESCE((SELECT SUM(b.minutos - b.minutos_previos - " . sqlConsumido('b') . ")
-                        FROM bonos b WHERE b.cliente_id = $alias.id AND b.activo = 1), 0)";
+                        FROM bonos b WHERE b.cliente_id = $alias.id AND b.activo = 1 AND " . sqlBonoValido('b') . '), 0)';
 }
 
 function sqlConsumido(string $alias = 'b'): string
@@ -126,7 +127,7 @@ function cobroCliente(int $clienteId): array
 {
     $r = query(
         'SELECT ' . sqlTipoSugerido('c') . ' AS tipo, ' . sqlSaldoCliente('c') . ' AS saldo,
-                (SELECT COUNT(*) FROM bonos n WHERE n.cliente_id = c.id AND n.activo = 1) AS bonos
+                (SELECT COUNT(*) FROM bonos n WHERE n.cliente_id = c.id AND n.activo = 1 AND ' . sqlBonoValido('n') . ') AS bonos
            FROM clientes c WHERE c.id = :c',
         [':c' => $clienteId]
     )->fetch();
@@ -184,7 +185,7 @@ function bonosConSaldo(int $clienteId): array
 {
     $filas = query(
         'SELECT b.*, ' . sqlConsumido('b') . ' AS consumido FROM bonos b
-          WHERE b.cliente_id = :c AND b.activo = 1 ORDER BY b.fecha, b.id',
+          WHERE b.cliente_id = :c AND b.activo = 1 AND ' . sqlBonoValido('b') . ' ORDER BY b.fecha, b.id',
         [':c' => $clienteId]
     )->fetchAll();
     return array_values(array_filter($filas, fn ($b) => saldoBono($b) > 0));
@@ -211,6 +212,9 @@ function siguienteNumero(string $serie, string $fecha): string
 /** Crea un bono y, salvo que se indique, su albarán. Llamar dentro de una transacción. */
 function crearBono(int $clienteId, string $fecha, ?float $importe, int $minutosPrevios = 0, bool $conAlbaran = true, ?string $notas = null): int
 {
+    if (fmActivo()) {
+        throw new LogicException('Los bonos se crean en FileMaker.');
+    }
     $codigo = siguienteNumero('BONO', $fecha);
     $minutos = (int) round(BONO_HORAS * 60);
     query(
@@ -235,7 +239,7 @@ function crearBono(int $clienteId, string $fecha, ?float $importe, int $minutosP
 function consumosDeFichaje(int $fichajeId): array
 {
     return query(
-        'SELECT bc.id, bc.bono_id, bc.minutos, b.codigo, b.cliente_id
+        'SELECT bc.id, bc.bono_id, bc.minutos, bc.anotado, b.codigo, b.cliente_id
            FROM bono_consumos bc JOIN bonos b ON b.id = bc.bono_id
           WHERE bc.fichaje_id = :f ORDER BY b.fecha, b.id',
         [':f' => $fichajeId]
@@ -249,10 +253,20 @@ function consumosDeFichaje(int $fichajeId): array
  *  - En marcha: aún no se descuenta (y lo ya descontado se conserva si se reanudó).
  *  - $decision 'nuevo':  crea los bonos que falten, con albarán.
  *  - $decision 'aparte': lo que no quepa se facturará aparte.
+ * Con FileMaker activo, antes se leen de allí los bonos; si no se puede, no se descuenta
+ * nada nuevo, y los bonos que falten hay que crearlos allí.
  */
 function repartirEnBonos(int $fichajeId, string $decision = '', ?float $importeBono = null): int
 {
-    return enTransaccion(function () use ($fichajeId, $decision, $importeBono): int {
+    if (fichajeAnotado($fichajeId)) {
+        return 0;
+    }
+    $leido = true;
+    if (fmActivo()) {
+        $previo = query("SELECT cliente_id FROM fichajes WHERE id = :f AND tipo = 'bono' AND fin IS NOT NULL", [':f' => $fichajeId])->fetchColumn();
+        $leido = !$previo || sincronizarBonos((int) $previo) === null;
+    }
+    return enTransaccion(function () use ($fichajeId, $decision, $importeBono, $leido): int {
         // Bloquear al cliente evita que dos técnicos gasten a la vez las mismas horas
         query('SELECT c.id FROM clientes c JOIN fichajes f ON f.cliente_id = c.id WHERE f.id = :f FOR UPDATE', [':f' => $fichajeId]);
         $f = query('SELECT * FROM fichajes WHERE id = :f FOR UPDATE', [':f' => $fichajeId])->fetch();
@@ -286,10 +300,20 @@ function repartirEnBonos(int $fichajeId, string $decision = '', ?float $importeB
             $tiene -= $quitar;
         }
 
+        // En FileMaker se han gastado mientras tanto horas de ese bono: se suelta lo que ya no cabe
+        foreach (fmActivo() ? consumosDeFichaje($fichajeId) : [] as $c) {
+            $quitar = min(-saldoBono(bono((int) $c['bono_id'])), (int) $c['minutos']);
+            if ($quitar > 0) {
+                query('UPDATE bono_consumos SET minutos = minutos - :m WHERE id = :id', [':m' => $quitar, ':id' => $c['id']]);
+                query('DELETE FROM bono_consumos WHERE id = :id AND minutos = 0', [':id' => $c['id']]);
+                $tiene -= $quitar;
+            }
+        }
+
         $decidido = $f['facturado'] || ($f['exceso_aparte'] && $decision === '');
-        if (!$decidido) {
+        if (!$decidido && $leido) {
             $tiene += consumirDeBonos($fichajeId, $cid, $necesita - $tiene);
-            while ($decision === 'nuevo' && $tiene < $necesita) {
+            while ($decision === 'nuevo' && !fmActivo() && $tiene < $necesita) {
                 crearBono($cid, date('Y-m-d'), $importeBono);
                 $tiene += consumirDeBonos($fichajeId, $cid, $necesita - $tiene);
             }

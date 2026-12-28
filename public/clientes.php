@@ -33,7 +33,7 @@ $offset       = ($pagina - 1) * $porPag;
 $seg = sqlSegundos('f');
 $clientes = query(
     "SELECT c.*, " . sqlTipoSugerido('c') . " AS tipo_sugerido, " . sqlSaldoCliente('c') . " AS saldo,
-            (SELECT COUNT(*) FROM bonos n WHERE n.cliente_id = c.id AND n.activo = 1) AS bonos,
+            (SELECT COUNT(*) FROM bonos n WHERE n.cliente_id = c.id AND n.activo = 1 AND " . sqlBonoValido('n') . ") AS bonos,
             COALESCE(h.segundos, 0) AS segundos, h.ultimo,
             (SELECT COUNT(*) FROM proyectos p WHERE p.cliente_id = c.id AND p.activo = 1) AS proyectos
        FROM clientes c

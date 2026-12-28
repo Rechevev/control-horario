@@ -11,7 +11,7 @@ if ($editar) {
     $c = cliente((int) (intParam($_GET, 'id') ?? 0)) ?? abort(404, 'El cliente no existe.');
 } else {
     $c = ['nombre' => '', 'nif' => '', 'email' => '', 'telefono' => '', 'notas' => '', 'activo' => 1,
-          'tipo_habitual' => null, 'cuota_mensual' => null];
+          'tipo_habitual' => null, 'cuota_mensual' => null, 'fm_id' => null];
 }
 $errores = [];
 
@@ -46,6 +46,26 @@ if (isPost() && input('accion') !== 'borrar') {
         } else {
             $c['cuota_mensual'] = $cuota;
         }
+        if (fmActivo()) {
+            $fmId = input('fm_id') === '' ? null : intParam($_POST, 'fm_id');
+            if ($fmId !== null && $fmId !== (int) $c['fm_id']) {
+                try {
+                    $fmNombre = fmNombreCliente($fmId);
+                    if ($fmNombre === null) {
+                        $errores['fm_id'] = 'No hay ningún cliente con ese número en FileMaker.';
+                    } elseif (query('SELECT 1 FROM clientes WHERE fm_id = :f AND id <> :c', [':f' => $fmId, ':c' => $c['id'] ?? 0])->fetchColumn()) {
+                        $errores['fm_id'] = 'Ese número ya es de otro cliente de la aplicación.';
+                    } else {
+                        flash('success', "Vinculado con «{$fmNombre}» de FileMaker.");
+                    }
+                } catch (FileMakerError $ex) {
+                    $errores['fm_id'] = 'No se ha podido comprobar en FileMaker. ' . $ex->getMessage();
+                }
+            } elseif ($fmId === null && input('fm_id') !== '') {
+                $errores['fm_id'] = 'Escribe el número del cliente, por ejemplo 125.';
+            }
+            $c['fm_id'] = $fmId;
+        }
     }
 
     if ($c['nombre'] === '' || mb_strlen($c['nombre']) > 190) {
@@ -66,16 +86,16 @@ if (isPost() && input('accion') !== 'borrar') {
     if (!$errores) {
         $datos = [':n' => $c['nombre'], ':nif' => $c['nif'] ?: null, ':e' => $c['email'] ?: null,
                   ':t' => $c['telefono'] ?: null, ':no' => $c['notas'] ?: null, ':a' => (int) $c['activo'],
-                  ':th' => $c['tipo_habitual'], ':cm' => $c['cuota_mensual']];
+                  ':th' => $c['tipo_habitual'], ':cm' => $c['cuota_mensual'], ':fm' => $c['fm_id']];
         if ($editar) {
             query('UPDATE clientes SET nombre = :n, nif = :nif, email = :e, telefono = :t, notas = :no, activo = :a,
-                    tipo_habitual = :th, cuota_mensual = :cm WHERE id = :id',
+                    tipo_habitual = :th, cuota_mensual = :cm, fm_id = :fm WHERE id = :id',
                 $datos + [':id' => $c['id']]);
             flash('success', 'Cliente actualizado.');
             redirect('cliente_form.php?id=' . (int) $c['id']);
         }
-        query('INSERT INTO clientes (nombre, nif, email, telefono, notas, activo, tipo_habitual, cuota_mensual, creado_por)
-               VALUES (:n, :nif, :e, :t, :no, :a, :th, :cm, :u)',
+        query('INSERT INTO clientes (nombre, nif, email, telefono, notas, activo, tipo_habitual, cuota_mensual, fm_id, creado_por)
+               VALUES (:n, :nif, :e, :t, :no, :a, :th, :cm, :fm, :u)',
             $datos + [':u' => currentUserId()]);
         flash('success', 'Cliente creado.');
         redirect(isAdmin() ? 'cliente_form.php?id=' . (int) db()->lastInsertId() : 'clientes.php');
@@ -144,6 +164,14 @@ require __DIR__ . '/../templates/header.php';
           <?php if (isset($errores['cuota_mensual'])): ?><small class="error"><?= e($errores['cuota_mensual']) ?></small><?php endif; ?>
         </div>
       </div>
+      <?php if (fmActivo()): ?>
+        <div class="field">
+          <label for="fm_id">N.º de cliente en FileMaker</label>
+          <input id="fm_id" name="fm_id" value="<?= e((string) $c['fm_id']) ?>" inputmode="numeric" placeholder="Se busca solo por el nombre">
+          <?php if (isset($errores['fm_id'])): ?><small class="error"><?= e($errores['fm_id']) ?></small>
+          <?php else: ?><small class="hint">Solo hace falta si el nombre no es igual en los dos sitios.</small><?php endif; ?>
+        </div>
+      <?php endif; ?>
       <label class="switch"><input type="checkbox" name="activo" value="1" <?= $c['activo'] ? 'checked' : '' ?>><span></span> Activo (aparece en el buscador del temporizador)</label>
     <?php endif; ?>
     <div class="form-actions">

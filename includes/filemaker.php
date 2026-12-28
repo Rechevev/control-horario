@@ -73,6 +73,38 @@ final class FileMaker
     }
 
     /**
+     * Registros que cumplen el criterio (campo => valor, con los operadores de FileMaker).
+     * Hasta 500, sin portales. Mismo formato que registros(). Solo lectura.
+     */
+    public function buscar(string $presentacion, array $criterio): array
+    {
+        try {
+            $r = $this->pedir('POST', '/layouts/' . rawurlencode($presentacion) . '/_find',
+                json_encode(['query' => [$criterio], 'limit' => 500, 'portal' => []], JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR));
+        } catch (FileMakerError $ex) {
+            if ($ex->getCode() === 401) {       // ningún registro coincide
+                return [];
+            }
+            throw $ex;
+        }
+        return $r['data'] ?? [];
+    }
+
+    /** Número de FileMaker, que puede llegar como número, texto con coma o vacío (null). */
+    public static function numero(mixed $v): ?float
+    {
+        $v = str_replace(',', '.', trim((string) $v));
+        return is_numeric($v) ? round((float) $v, 2) : null;
+    }
+
+    /** La Data API da las fechas en MM/dd/yyyy. Devuelve AAAA-MM-DD. */
+    public static function fecha(mixed $v): ?string
+    {
+        $d = DateTime::createFromFormat('!m/d/Y', trim((string) $v));
+        return $d ? $d->format('Y-m-d') : null;
+    }
+
+    /**
      * Recorre todos los registros de una presentación, por páginas. Solo lectura.
      * Cada uno: ['fieldData' => [...], 'portalData' => [portal => [...]], 'recordId' => ...]
      * Solo trae las líneas de $portal (hasta 1000 por registro), o ninguna si se omite.
@@ -110,13 +142,13 @@ final class FileMaker
         }
     }
 
-    private function pedir(string $metodo, string $ruta): array
+    private function pedir(string $metodo, string $ruta, ?string $cuerpo = null): array
     {
         if ($this->token === null) {
             $r = $this->enviar('POST', $this->base . '/sessions', [$this->basica()], '{}');
             $this->token = $r['token'] ?? throw new FileMakerError('FileMaker no devolvió la sesión.');
         }
-        return $this->enviar($metodo, $this->base . $ruta, ['Authorization: Bearer ' . $this->token]);
+        return $this->enviar($metodo, $this->base . $ruta, ['Authorization: Bearer ' . $this->token], $cuerpo);
     }
 
     private function basica(): string

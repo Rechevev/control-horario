@@ -47,6 +47,8 @@ require __DIR__ . '/csrf.php';
 require __DIR__ . '/auth.php';
 require __DIR__ . '/ownership.php';
 require __DIR__ . '/horario.php';
+require __DIR__ . '/filemaker.php';
+require __DIR__ . '/filemaker_bonos.php';
 require __DIR__ . '/bonos.php';
 require __DIR__ . '/anydesk.php';
 

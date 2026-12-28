@@ -5,6 +5,10 @@
  */
 require __DIR__ . '/../includes/bootstrap.php';
 requireLogin();
+if (fmActivo()) {
+    flash('warning', 'Los bonos se crean en FileMaker. Después, pulsa «Actualizar desde FileMaker».');
+    redirect('bonos.php');
+}
 
 $cli = ($cid = intParam($_GET, 'cliente')) ? cliente($cid) : null;
 $v = [

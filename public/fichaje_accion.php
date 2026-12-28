@@ -81,6 +81,9 @@ function leerCampos(?array $f = null): array
 
 function actualizarFichaje(array $f, array $d): void
 {
+    if (fichajeAnotado((int) $f['id'])) {
+        abort(409, AVISO_ANOTADO);
+    }
     [$guard, $gp] = writeGuard();
     query(
         "UPDATE fichajes

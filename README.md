@@ -46,7 +46,8 @@ control-horario/
 │   ├── schema.sql                        ← instalación nueva completa
 │   ├── migracion_001_control_horario.sql ← para una BD que ya tiene la plantilla
 │   ├── migracion_002_anydesk.sql         ← conexiones de AnyDesk (la ejecuta instalar.php)
-│   └── migracion_003_bonos.sql           ← tipos de intervención, bonos y albaranes
+│   ├── migracion_003_bonos.sql           ← tipos de intervención, bonos y albaranes
+│   └── migracion_004_filemaker.sql       ← vínculo con FileMaker
 └── scripts/
     ├── crear_admin.php
     ├── filemaker/explorar.php  ← comprueba la conexión y lista presentaciones y campos
@@ -123,7 +124,7 @@ Si la app no está en `http://localhost/control-horario/`, añade su URL al fina
 Comprobar qué detecta, sin guardar nada: `php scripts/anydesk/vigilar.php --simular`. Diario: `~/Library/Application Support/ControlHorario/vigilante.log`.
 
 ### FileMaker
-Conexión con FileMaker Server por su **Data API**. De momento solo comprueba el acceso y enseña los nombres de presentaciones y campos; la consulta del saldo de los bonos se añadirá con esos nombres.
+Conexión con FileMaker Server por su **Data API**. Solo lee: de allí salen el saldo de los bonos y las tarifas planas abiertas.
 
 1. En la Admin Console de FileMaker Server: *Conectores > API de datos de FileMaker > Activado*. Hazlo cuando nadie más la esté usando, porque reinicia ese servicio.
 2. En la base, una cuenta solo para la web con el privilegio extendido `fmrest` y, de momento, acceso de **solo lectura**.
@@ -144,6 +145,15 @@ const FM_CLAVE    = '…';
 Sin nombres, lista los archivos del servidor e indica en cuáles entra la cuenta. Con nombres, enseña sus presentaciones y campos. Si la solución está repartida en varios archivos, la cuenta (mismo nombre y clave, con `fmrest`) tiene que existir en cada uno que se vaya a consultar.
 
 `php scripts/filemaker/comprobar.php` lee los bonos y las tarifas planas y enseña recuentos: si `horasTotales` coincide con la suma de sus líneas, qué significan los estados, la numeración y los id de técnico. No cambia nada ni enseña nombres, descripciones o importes.
+
+**Usar los bonos de FileMaker.** Ejecuta la migración 004 (hace falta aunque no uses FileMaker) y añade `const FM_BONOS = true;` en `config/config.php`:
+```bash
+/Applications/XAMPP/xamppfiles/bin/mysql -u root control_horario < sql/migracion_004_filemaker.sql
+```
+- **Vincular clientes:** *Bonos > Actualizar desde FileMaker* lee los bonos y tarifas abiertos y une los clientes que se llaman igual en los dos sitios. Los demás se unen con el **N.º de cliente en FileMaker** de su ficha (admin).
+- **Al cerrar una intervención** se lee el bono en ese momento. Saldo = `LimiteHorasBono` - `horasTotales` - horas de la app aún **por anotar** en FileMaker. Solo cuentan los bonos con `isEstadoBono = 1`. Sin conexión no se descuenta nada: el tiempo queda guardado y se cierra después.
+- **Por anotar / Anotado:** al pasar las horas a la línea del bono en FileMaker, márcalo en la ficha del bono para no contarlas dos veces. Una intervención anotada no se puede cambiar ni borrar aquí.
+- Los bonos y albaranes nuevos se crean en FileMaker. Los que ya tuviera la app no se borran, pero no se muestran mientras `FM_BONOS` esté activo.
 
 ## 4. Cómo funciona el control de propiedad
 

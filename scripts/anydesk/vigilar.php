@@ -139,7 +139,8 @@ function apuntarInicio(PDO $pdo, int $usuario, string $direccion, string $hora):
       LEFT JOIN fichajes f ON f.id = x.fichaje_id
           WHERE x.usuario_id = :u AND x.direccion = :d AND x.descartada = 0 AND x.inicio <= :i
             AND (x.fin IS NULL OR x.fin >= :limite)
-            AND (x.fichaje_id IS NULL OR f.fin IS NULL OR (f.fin >= :limite2 AND f.facturado = 0))
+            AND (x.fichaje_id IS NULL OR f.fin IS NULL OR (f.fin >= :limite2 AND f.facturado = 0
+                 AND NOT EXISTS (SELECT 1 FROM bono_consumos bc WHERE bc.fichaje_id = f.id AND bc.anotado = 1)))
           ORDER BY x.inicio DESC LIMIT 1'
     );
     $limite = date('Y-m-d H:i:s', strtotime($hora) - RECONEXION_MIN * 60);

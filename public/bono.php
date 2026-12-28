@@ -11,8 +11,28 @@ $id = (int) $b['id'];
 $errores = [];
 $importeTxt = decimalInput($b['importe']);
 
+// Horas pasadas a mano a FileMaker: se relee el bono para no contarlas dos veces
+if (isPost() && input('accion') === 'anotar' && fmActivo()) {
+    $consumo = query('SELECT bc.id, bc.fichaje_id FROM bono_consumos bc WHERE bc.id = :c AND bc.bono_id = :b',
+        [':c' => intParam($_POST, 'consumo') ?? 0, ':b' => $id])->fetch() ?: abort(404, 'El parte no existe.');
+    requireOwned('fichajes', $consumo['fichaje_id']);
+    $valor = input('valor') === '1' ? 1 : 0;
+    $marcar = fn (int $v) => query('UPDATE bono_consumos SET anotado = :v WHERE id = :c', [':v' => $v, ':c' => $consumo['id']]);
+    $marcar($valor);
+    if ($aviso = sincronizarBonos((int) $b['cliente_id'], true)) {
+        $marcar(1 - $valor);
+        flash('warning', $aviso);
+    } else {
+        flash('success', $valor ? 'Marcado como anotado en FileMaker.' : 'Marcado como pendiente de anotar en FileMaker.');
+    }
+    redirect("bono.php?id=$id");
+}
+
 if (isPost()) {
     requireAdmin();
+    if ($b['fm_id'] !== null) {
+        abort(403, 'Este bono se modifica en FileMaker.');
+    }
     if (input('accion') === 'borrar') {
         if ($b['consumido'] > 0 || $b['albaran_facturado']) {
             flash('warning', 'No se puede eliminar: tiene partes o su albarán está facturado. Ciérralo para no descontarle más horas.');
@@ -43,7 +63,7 @@ if (isPost()) {
 }
 
 $partes = query(
-    'SELECT bc.minutos, f.id, f.usuario_id, f.inicio, f.fin, f.descripcion, u.nombre AS tecnico, p.nombre AS proyecto
+    'SELECT bc.id AS consumo_id, bc.anotado, bc.minutos, f.id, f.usuario_id, f.inicio, f.fin, f.descripcion, u.nombre AS tecnico, p.nombre AS proyecto
        FROM bono_consumos bc
        JOIN fichajes f ON f.id = bc.fichaje_id
        JOIN usuarios u ON u.id = f.usuario_id
@@ -55,7 +75,7 @@ $libre = saldoBono($b);
 $usado = (int) $b['minutos'] - $libre;
 
 $sinSelector = true;
-$pageTitle = $b['codigo'];
+$pageTitle = ($b['fm_id'] !== null ? 'Bono ' : '') . $b['codigo'];
 require __DIR__ . '/../templates/header.php';
 ?>
 <section class="card">
@@ -84,7 +104,7 @@ require __DIR__ . '/../templates/header.php';
       <thead><tr><th>Fecha</th><th>Técnico</th><th>Trabajo realizado</th><th class="right">Horas</th><th class="right">Quedan</th></tr></thead>
       <tbody>
         <?php if ($b['minutos_previos']): $resto -= (int) $b['minutos_previos']; ?>
-          <tr><td colspan="3" class="muted">Gastadas antes de usar la aplicación</td>
+          <tr><td colspan="3" class="muted"><?= $b['fm_id'] !== null ? 'Otras horas anotadas en FileMaker · leído el ' . fecha($b['fm_leido'], 'd/m/Y H:i') : 'Gastadas antes de usar la aplicación' ?></td>
             <td class="right nowrap"><?= e(horasMin($b['minutos_previos'])) ?></td><td class="right nowrap muted"><?= e(horasMin($resto)) ?></td></tr>
         <?php endif; ?>
         <?php foreach ($partes as $p): $resto -= (int) $p['minutos']; $ver = isAdmin() || (int) $p['usuario_id'] === currentUserId(); ?>
@@ -97,7 +117,16 @@ require __DIR__ . '/../templates/header.php';
             <?php else: ?>
               <td class="muted" colspan="2">Otro técnico</td>
             <?php endif; ?>
-            <td class="right nowrap"><strong><?= e(horasMin($p['minutos'])) ?></strong></td>
+            <td class="right nowrap"><strong><?= e(horasMin($p['minutos'])) ?></strong>
+              <?php if (fmActivo() && $ver): ?>
+                <form method="post">
+                  <?= csrfField() ?>
+                  <input type="hidden" name="accion" value="anotar">
+                  <input type="hidden" name="consumo" value="<?= (int) $p['consumo_id'] ?>">
+                  <input type="hidden" name="valor" value="<?= $p['anotado'] ? '0' : '1' ?>">
+                  <button class="badge-btn <?= $p['anotado'] ? 'badge-success' : 'badge-warning' ?>" title="¿Está ya en la línea del bono de FileMaker? Pulsa para cambiarlo"><?= $p['anotado'] ? icon('check') . 'Anotado' : 'Por anotar' ?></button>
+                </form>
+              <?php endif; ?></td>
             <td class="right nowrap muted"><?= e(horasMin($resto)) ?></td>
           </tr>
         <?php endforeach; ?>
@@ -107,7 +136,7 @@ require __DIR__ . '/../templates/header.php';
   <?php endif; ?>
 </section>
 
-<?php if (isAdmin()): ?>
+<?php if (isAdmin() && $b['fm_id'] === null): ?>
 <section class="card narrow no-print">
   <div class="card-head"><h3>Datos del bono</h3></div>
   <form method="post" class="form">

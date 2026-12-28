@@ -21,10 +21,11 @@ if (!FileMaker::configurado()) {
     exit("Faltan FM_SERVIDOR, FM_BASE, FM_USUARIO y FM_CLAVE en config/config.php (ver README, apartado FileMaker).\n");
 }
 
-/** "  - Horas (número, cálculo)" */
+/** "  - Horas (número, cálculo)". Lo automático y lo obligatorio importa para crear registros. */
 function lineaCampo(array $c): string
 {
     $clase = ['calculation' => ', cálculo', 'summary' => ', sumario'][$c['type'] ?? ''] ?? '';
+    $clase .= (!empty($c['autoEnter']) ? ', automático' : '') . (!empty($c['notEmpty']) ? ', obligatorio' : '');
     $tipo = ['text' => 'texto', 'number' => 'número', 'date' => 'fecha', 'time' => 'hora', 'timeStamp' => 'fecha y hora', 'container' => 'contenedor'];
     return "  - {$c['name']} (" . ($tipo[$c['result'] ?? ''] ?? $c['result'] ?? '?') . "$clase)\n";
 }

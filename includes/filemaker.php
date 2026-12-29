@@ -132,6 +132,50 @@ final class FileMaker
         } while (count($r['data'] ?? []) === $pagina);
     }
 
+    /** Número total de registros de la tabla de una presentación. */
+    public function total(string $presentacion): int
+    {
+        try {
+            $r = $this->pedir('GET', '/layouts/' . rawurlencode($presentacion) . '/records?_limit=1&portal=%5B%5D');
+        } catch (FileMakerError $ex) {
+            if (in_array($ex->getCode(), [101, 401], true)) {
+                return 0;
+            }
+            throw $ex;
+        }
+        return (int) ($r['dataInfo']['totalRecordCount'] ?? 0);
+    }
+
+    /** Un registro por su recordId, con hasta 1000 líneas de $portal. */
+    public function registro(string $presentacion, int $id, ?string $portal = null): array
+    {
+        $q = ['portal' => json_encode($portal === null ? [] : [$portal])] + ($portal === null ? [] : ["_limit.$portal" => 1000]);
+        $r = $this->pedir('GET', '/layouts/' . rawurlencode($presentacion) . "/records/$id?" . http_build_query($q, '', '&', PHP_QUERY_RFC3986));
+        return $r['data'][0] ?? throw new FileMakerError('FileMaker no devolvió el registro.');
+    }
+
+    /**
+     * ESCRIBE: crea un registro y, si se indica, ejecuta después un guion sobre él.
+     * Devuelve su recordId. Si el guion falla, el registro ya está creado y se lanza un error.
+     */
+    public function crear(string $presentacion, array $campos, string $guion = ''): int
+    {
+        $r = $this->pedir('POST', '/layouts/' . rawurlencode($presentacion) . '/records',
+            json_encode(['fieldData' => (object) $campos] + ($guion === '' ? [] : ['script' => $guion]), JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR));
+        $error = (string) ($r['scriptError'] ?? '0');
+        if ($guion !== '' && $error !== '0') {
+            throw new FileMakerError("Se creó el registro {$r['recordId']}, pero el guion «{$guion}» dio el error $error.", (int) $error);
+        }
+        return (int) $r['recordId'];
+    }
+
+    /** ESCRIBE: cambia campos de un registro y añade $linea a su portal. */
+    public function editar(string $presentacion, int $id, array $campos, string $portal = '', array $linea = []): void
+    {
+        $this->pedir('PATCH', '/layouts/' . rawurlencode($presentacion) . "/records/$id",
+            json_encode(['fieldData' => (object) $campos] + ($portal === '' ? [] : ['portalData' => [$portal => [$linea]]]), JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR));
+    }
+
     /** Cierra la sesión en el servidor (si no, ocupa una conexión hasta que caduca). */
     public function cerrar(): void
     {
@@ -196,6 +240,7 @@ final class FileMaker
             $ayuda = match ((string) $m['code']) {
                 '212' => ' Usuario o clave incorrectos, o la cuenta no existe en este archivo o no tiene el privilegio extendido fmrest.',
                 '802' => ' Comprueba el nombre del archivo y que esté abierto en el servidor.',
+                '104' => ' Ese guion no existe en el archivo.',
                 '105' => ' Esa presentación no existe.',
                 default => '',
             };

@@ -146,6 +146,14 @@ Sin nombres, lista los archivos del servidor e indica en cuáles entra la cuenta
 
 `php scripts/filemaker/comprobar.php` lee los bonos y las tarifas planas y enseña recuentos: si `horasTotales` coincide con la suma de sus líneas, qué significan los estados, la numeración y los id de técnico. No cambia nada ni enseña nombres, descripciones o importes.
 
+**Probar la escritura en una copia.** `php scripts/filemaker/probar_escritura.php` crea un bono, sus líneas, su albarán y una línea de tarifa plana, y dice qué rellena FileMaker solo. Solo escribe en `bonos_pruebas`, `albaran_pruebas` y `tarifasplanas_pruebas`; de los originales cuenta los registros antes y después. Necesita en `albaran_pruebas` el guion `App_LineaAlbaran`, que se ejecuta sobre el albarán recién creado y no usa el portapapeles:
+```
+Establecer campo [ albaranes_DetalleALBARANES::id_Producto ; "Bono" & ALBARANES::LimiteHorasBono ]
+Establecer campo [ albaranes_DetalleALBARANES::Unidades ; 1 ]
+Establecer campo [ albaranes_DetalleALBARANES::Concepto ; "BONO DE " & ALBARANES::LimiteHorasBono & " HORAS (BONO " & ALBARANES::id_Bono & ")" ]
+Consignar registros/peticiones [ Con diálogo: Desactivado ]
+```
+
 **Usar los bonos de FileMaker.** Ejecuta la migración 004 (hace falta aunque no uses FileMaker) y añade `const FM_BONOS = true;` en `config/config.php`:
 ```bash
 /Applications/XAMPP/xamppfiles/bin/mysql -u root control_horario < sql/migracion_004_filemaker.sql

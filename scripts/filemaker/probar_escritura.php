@@ -39,6 +39,19 @@ function valor(mixed $v): string
     return trim((string) $v) === '' ? '(vacío)' : trim((string) $v);
 }
 
+/** Registros que se ven en cada presentación de un archivo. Las que no tengan tabla se omiten. */
+function contarPresentaciones(FileMaker $fm): array
+{
+    $n = [];
+    foreach ($fm->presentaciones() as $p) {
+        try {
+            $n[$p] = $fm->total($p);
+        } catch (FileMakerError) {
+        }
+    }
+    return $n;
+}
+
 /** Registros de cada archivo original. Solo lectura. */
 function contarOriginales(): array
 {
@@ -78,13 +91,26 @@ $abrir = function (string $archivo) use (&$abiertos): FileMaker {
 $codigo = 0;
 $antes = null;
 try {
-    // Las tres copias tienen que abrirse antes de escribir nada
+    // Todas las copias tienen que abrirse antes de escribir nada. movim guarda las líneas
+    // de los albaranes y gtarifas, los precios: sin ellas el albarán saldría incompleto
+    foreach (['bonos', 'albaran', 'movim', 'gtarifas', 'tarifasplanas'] as $archivo) {
+        try {
+            $abrir($archivo)->presentaciones();
+        } catch (FileMakerError $ex) {
+            throw new FileMakerError($archivo . SUFIJO . ': ' . $ex->getMessage() . ' No se ha escrito nada.');
+        }
+    }
     $bonos = $abrir('bonos');
     $albaran = $abrir('albaran');
     $tarifas = $abrir('tarifasplanas');
     $bonos->total(PRESENTACIONES['bonos']);
     $albaran->total(PRESENTACIONES['albaran']);
     $tarifas->total(PRESENTACIONES['tarifasplanas']);
+    $movim = $abrir('movim');
+    $movimAntes = contarPresentaciones($movim);
+    if (!$movimAntes) {
+        throw new FileMakerError('movim' . SUFIJO . ': la cuenta entra, pero no puede ver sus registros. No se ha escrito nada.');
+    }
     $antes = contarOriginales();
 
     echo "\n=== BONO NUEVO ===\n";
@@ -116,6 +142,11 @@ try {
     echo "\n=== ALBARÁN ===\n";
     $idAlb = $albaran->crear(PRESENTACIONES['albaran'], ['id_Cliente' => $cliente, 'LimiteHorasBono' => 10, 'id_Bono' => $numero], GUION_ALBARAN);
     $a = $albaran->registro(PRESENTACIONES['albaran'], $idAlb)['fieldData'];
+    // La línea del albarán se guarda en otro archivo: tiene que aparecer en la copia
+    $nuevas = array_filter(contarPresentaciones($movim), fn ($n, $p) => $n === ($movimAntes[$p] ?? $n) + 1, ARRAY_FILTER_USE_BOTH);
+    if (!resultado((bool) $nuevas, $nuevas ? 'La línea del albarán está en movim' . SUFIJO : 'La línea del albarán NO aparece en movim' . SUFIJO . ': no repitas la prueba hasta saber dónde ha ido')) {
+        $codigo = 1;
+    }
     resultado((int) $a['id'] > 0, 'Número de albarán: ' . valor($a['id']));
     resultado(valor($a['NombreEmpresa']) !== '(vacío)', 'Datos del cliente: ' . (valor($a['NombreEmpresa']) === '(vacío)' ? 'vacíos' : 'rellenos'));
     resultado((FileMaker::numero($a['Importe_TOTAL']) ?? 0) > 0, 'Importe total: ' . valor($a['Importe_TOTAL']));

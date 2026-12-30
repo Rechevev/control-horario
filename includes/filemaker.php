@@ -242,6 +242,7 @@ final class FileMaker
                 '802' => ' Comprueba el nombre del archivo y que esté abierto en el servidor.',
                 '104' => ' Ese guion no existe en el archivo.',
                 '105' => ' Esa presentación no existe.',
+                '200', '201', '202', '203', '204' => ' La cuenta no tiene permiso para esto en ese archivo: revisa su conjunto de privilegios.',
                 default => '',
             };
             throw new FileMakerError("FileMaker, error {$m['code']}: " . ($m['message'] ?? '') . '.' . $ayuda, (int) $m['code']);

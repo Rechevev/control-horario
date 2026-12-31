@@ -28,25 +28,26 @@ if (fichajeAnotado($id)) {
 $fm = fmActivo();
 $escribe = fmEscribe();
 $avisoFm = $fm ? sincronizarBonos($cid) : null;
-$tarifas = [];
+$dia = substr($f['inicio'], 0, 10);
+$elegida = null;          // la última tarifa plana del cliente
 $tarifa = 'Incluida en su cuota. Se añade a sus partes del mes.';
 if ($fm && $avisoFm === null) {
     try {
-        $tarifa = textoTarifas($tarifas = tarifasAbiertas($cid));
+        $tarifa = textoTarifa($elegida = ultimaTarifa(tarifasAbiertas($cid), $dia), $dia);
     } catch (FileMakerError) {
         $tarifa = 'Incluida en su cuota. No se ha podido leer su tarifa de FileMaker.';
     }
 }
-$bonosLibres = $escribe ? bonosConSaldo($cid) : [];
-$tarifaId = $tarifas[0]['registro'] ?? 0;
 $actuacion = FM_ACTUACIONES[0];
-$bonoId = 0;
 // La intervención es de quien la fichó; su id de FileMaker solo se pregunta la primera vez
 $dueno = (int) $f['usuario_id'];
 $tecnico = $escribe ? fmTecnico($dueno) : null;
 $pedirTecnico = $escribe && $tecnico === null;
 $errores = [];
-$tipo = $f['tipo'];
+// Con bono y tarifa plana a la vez no se propone ninguno: hay que elegir
+$cobro = cobroCliente($cid);
+$dobles = $cobro['bonos'] > 0 && $cobro['tarifa'];
+$tipo = $dobles && in_array($f['tipo'], ['bono', 'tarifa_plana'], true) && ($_GET['tipo'] ?? '') !== $f['tipo'] ? '' : $f['tipo'];
 $decision = $f['exceso_aparte'] ? 'aparte' : '';
 $importeTxt = decimalInput(importeUltimoBono($cid));
 $costeTxt = decimalInput($f['coste_hora']);
@@ -60,7 +61,7 @@ if (isPost()) {
     $coste = parseDecimal($costeTxt);
     if (!isset(TIPOS_FICHAJE[$tipo])) {
         $errores['tipo'] = 'Elige el tipo de intervención.';
-        $tipo = $f['tipo'];
+        $tipo = '';
     }
     if ($importe === false) {
         $errores['importe'] = 'Escribe un importe válido, por ejemplo 350,00.';
@@ -74,10 +75,7 @@ if (isPost()) {
     if ($fm && !$escribe && $decision === 'nuevo') {
         $decision = '';
     }
-    $tarifaId = intParam($_POST, 'tarifa') ?? $tarifaId;
     $actuacion = in_array(input('actuacion'), FM_ACTUACIONES, true) ? input('actuacion') : $actuacion;
-    $bonoId = in_array(intParam($_POST, 'bono'), array_map(fn ($b) => (int) $b['id'], $bonosLibres), true) ? intParam($_POST, 'bono') : 0;
-    $elegida = array_values(array_filter($tarifas, fn ($t) => $t['registro'] === $tarifaId))[0] ?? null;
     if ($escribe && in_array($tipo, ['bono', 'tarifa_plana'], true) && !$errores) {
         if ($pedirTecnico) {
             $tecnico = mb_strtoupper(input('fm_tecnico'));
@@ -105,7 +103,7 @@ if (isPost()) {
              ':fa' => $fa = facturadoSegunTipo($tipo, (bool) $f['facturado'], $f), ':fa2' => $fa] + $gp
         );
         $ultimo = (int) query('SELECT COALESCE(MAX(id), 0) FROM bonos')->fetchColumn();
-        $falta = repartirEnBonos($id, $decision, $importe, $bonoId);
+        $falta = repartirEnBonos($id, $decision, $importe);
         // Bonos que faltan, en FileMaker: cada uno con las horas del que se acaba
         $horas = $escribe && $decision === 'nuevo' && $falta > 0 ? horasBonoNuevo($cid, $id) : 0;
         for ($i = 0; $horas && $falta > 0 && $i < 5; $i++) {
@@ -121,11 +119,11 @@ if (isPost()) {
             flash('warning', $aviso);
         }
         if ($horas && $falta > 0) {
-            redirect('fichaje_cierre.php?' . http_build_query(['id' => $id, 'volver' => $volver]));
+            redirect('fichaje_cierre.php?' . http_build_query(['id' => $id, 'volver' => $volver, 'tipo' => $tipo]));
         }
         if ($falta > 0 && $decision === '' && !$f['facturado']) {
             flash('warning', 'No quedan horas suficientes en el bono. Elige qué hacer con lo que falta (' . horasMin($falta) . ').');
-            redirect('fichaje_cierre.php?' . http_build_query(['id' => $id, 'volver' => $volver]));
+            redirect('fichaje_cierre.php?' . http_build_query(['id' => $id, 'volver' => $volver, 'tipo' => $tipo]));
         }
 
         $partes = array_map(fn ($c) => horasMin($c['minutos']) . ' de ' . $c['codigo'], consumosDeFichaje($id));
@@ -139,7 +137,7 @@ if (isPost()) {
             }
             if ($aviso = anotarEnFm($id)) {
                 flash('warning', $aviso);
-                redirect('fichaje_cierre.php?' . http_build_query(['id' => $id, 'volver' => $volver]));
+                redirect('fichaje_cierre.php?' . http_build_query(['id' => $id, 'volver' => $volver, 'tipo' => $tipo]));
             }
             flash('success', 'Horas anotadas en FileMaker.');
             redirect($volver);
@@ -164,8 +162,7 @@ if (isPost()) {
 $cli = cliente($cid);
 $pro = $f['proyecto_id'] ? proyecto((int) $f['proyecto_id']) : null;
 $prev = previsionBono($f);
-$cobro = cobroCliente($cid);
-$habia = $cobro['saldo'] + array_sum(array_column(consumosDeFichaje($id), 'minutos'));   // antes de esta intervención
+$habia = array_sum(array_column($prev['reparto'], 'saldo'));   // antes de esta intervención
 $seg = strtotime($f['fin']) - strtotime($f['inicio']);
 $explica = [
     'facturable'   => 'Queda pendiente de facturar.',
@@ -201,6 +198,7 @@ require __DIR__ . '/../templates/header.php';
     <?= csrfField() ?>
     <fieldset>
       <legend>¿Cómo se cobra esta intervención?</legend>
+      <?php if ($dobles): ?><p class="hint">Este cliente tiene bono y tarifa plana. Elige dónde se anota.</p><?php endif; ?>
       <div class="opciones">
         <?php foreach (TIPOS_FICHAJE as $k => $nombre): ?>
           <label class="opcion">
@@ -224,14 +222,6 @@ require __DIR__ . '/../templates/header.php';
     <?php endif; ?>
     <?php if ($escribe): ?>
     <fieldset class="panel-campo ancho" data-panel="tarifa_plana">
-      <?php if (count($tarifas) > 1): ?>
-      <div class="field">
-        <label for="tarifa">Tarifa plana</label>
-        <select id="tarifa" name="tarifa">
-          <?php foreach ($tarifas as $t): ?><option value="<?= $t['registro'] ?>" <?= $t['registro'] === $tarifaId ? 'selected' : '' ?>>N.º <?= e($t['numero']) ?><?= $t['inicio'] ? ' · desde el ' . fecha($t['inicio'], 'd/m/Y') : '' ?> · lleva <?= e(horasMin($t['minutos'])) ?></option><?php endforeach; ?>
-        </select>
-      </div>
-      <?php endif; ?>
       <div class="field">
         <label for="actuacion">Tipo de actuación</label>
         <select id="actuacion" name="actuacion">
@@ -239,17 +229,6 @@ require __DIR__ . '/../templates/header.php';
         </select>
       </div>
     </fieldset>
-    <?php if (count($bonosLibres) > 1): ?>
-    <fieldset class="panel-campo ancho" data-panel="bono">
-      <div class="field">
-        <label for="bono">Gastar primero</label>
-        <select id="bono" name="bono">
-          <option value="">El reparto que se muestra abajo</option>
-          <?php foreach ($bonosLibres as $b): ?><option value="<?= (int) $b['id'] ?>" <?= (int) $b['id'] === $bonoId ? 'selected' : '' ?>>Bono <?= e($b['codigo']) ?> · quedan <?= e(horasMin(saldoBono($b))) ?></option><?php endforeach; ?>
-        </select>
-      </div>
-    </fieldset>
-    <?php endif; ?>
     <?php endif; ?>
     <fieldset class="panel-bono" data-panel="bono">
       <ul class="reparto">
@@ -261,6 +240,10 @@ require __DIR__ . '/../templates/header.php';
           <li class="falta"><span>Sin horas de bono</span><strong><?= e(horasMin($prev['falta'])) ?></strong></li>
         <?php endif; ?>
       </ul>
+      <?php if ($prev['falta'] > 0 && $prev['otros']): ?>
+        <p class="hint">Se usa siempre el último bono. <?= count($prev['otros']) === 1 ? 'Sigue abierto otro anterior' : 'Siguen abiertos otros anteriores' ?>:
+          <?= e(implode(', ', array_map(fn ($b) => "{$b['codigo']} con " . horasMin(saldoBono($b)), $prev['otros']))) ?>.</p>
+      <?php endif; ?>
       <?php if ($preguntar): $n = $prev['nuevos']; ?>
         <?php if ($fm && !$escribe): ?>
           <p class="pregunta">Faltan <?= e(horasMin($prev['falta'])) ?> de bono</p>

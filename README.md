@@ -95,7 +95,7 @@ Los importes se calculan con las **horas facturables** de cada fichaje: mínimo 
 | **Bono de horas** | Sus horas se descuentan del bono, con la misma regla de bloques de 30 min. |
 
 - **Tipo propuesto:** el de la ficha del cliente («Tipo habitual al fichar»). En automático es bono si el cliente tiene alguno activo y, si no, facturable. Al detener se confirma o se cambia.
-- **Bono que se acaba:** se gastan primero las horas del bono más antiguo. Si faltan, se pregunta: **crear un bono nuevo** con su albarán, que recibe el resto, o **facturar aparte** la diferencia. Hasta decidirlo, el fichaje muestra «Faltan X h de bono» y cuenta como pendiente.
+- **Bono que se acaba:** las horas van siempre al último bono abierto del cliente. Si faltan, se pregunta: **crear un bono nuevo** con su albarán, que recibe el resto, o **facturar aparte** la diferencia. Hasta decidirlo, el fichaje muestra «Faltan X h de bono» y cuenta como pendiente.
 - **Correcciones:** cambiar la hora, el tipo o el cliente de un fichaje, o borrarlo, reajusta el saldo solo.
 - **Bonos ya empezados:** en *Bonos > Nuevo bono* indica las horas ya gastadas y desmarca el albarán.
 - **Permisos:** los bonos y albaranes son comunes. Cualquiera puede crearlos; cambiar importes, cerrar, eliminar y marcar albaranes como facturados es del admin.
@@ -175,7 +175,7 @@ Consignar registros/peticiones [ Con diálogo: Desactivado ]
 ```
 Al activarlo comprueba que la cuenta entra en las copias, hace una copia de la base de datos MySQL y guarda tu configuración en `config/config.real.php`. Un aviso en la web recuerda que estás en modo de pruebas. El vigilante de AnyDesk se reinicia para apuntar las conexiones en la misma base que mira la web; las que hagas en modo de pruebas se quedan en la copia.
 - **Técnico:** las horas se anotan a nombre de quien ha fichado, es decir, de quien ha iniciado sesión. Su id de FileMaker (E1, E4…) se pregunta solo la primera vez; también se puede poner en *Mi perfil* o en su ficha de *Usuarios*.
-- **Al confirmar el cierre** se añade la línea al bono o a la tarifa plana. La app pone también `horasTotales` (la suma de las líneas) e `isEstadoBono = 0` al llegar al límite, porque por la Data API no se activan los guiones que saltan al escribir en pantalla. Si hay varias tarifas o bonos abiertos, se elige.
+- **Al confirmar el cierre** se añade la línea al bono o a la tarifa plana. La app pone también `horasTotales` (la suma de las líneas) e `isEstadoBono = 0` al llegar al límite, porque por la Data API no se activan los guiones que saltan al escribir en pantalla. Con varios bonos o tarifas abiertos se usa el último (en tarifas, el último que ya había empezado ese día). Si el cliente tiene bono y tarifa plana, hay que elegir.
 - **Bono que se acaba:** crea otro con las mismas horas y su albarán. Si no es de 10 h, avisa de que hay que ajustar su precio según el acuerdo con el cliente. FileMaker calcula el importe del albarán al guardarlo con la línea ya puesta: la app lo guarda de nuevo y comprueba que la base coincide con la línea; si no, avisa.
 - **Si se corta la conexión,** la línea queda «Sin confirmar». Al reintentar se mira antes si ya está en FileMaker, así que no se duplica; con el bono y el albarán, igual.
 

@@ -170,11 +170,23 @@ function tarifasAbiertas(int $clienteId): array
     ], $filas);
 }
 
-/** "Tarifa 104, hasta el 31/05/2027: lleva 14 h." */
-function textoTarifas(array $tarifas): string
+/** La última tarifa plana que ya había empezado ese día (AAAA-MM-DD), o la última si ninguna. */
+function ultimaTarifa(array $tarifas, string $dia): ?array
 {
-    return $tarifas ? implode(' ', array_map(fn ($t) => "Tarifa {$t['numero']}"
-        . ($t['fin'] ? ', hasta el ' . fecha($t['fin'], 'd/m/Y') : '') . ': lleva ' . horasMin($t['minutos']) . '.', $tarifas))
+    usort($tarifas, fn ($a, $b) => [$b['inicio'] ?? '', (int) $b['numero']] <=> [$a['inicio'] ?? '', (int) $a['numero']]);
+    foreach ($tarifas as $t) {
+        if (($t['inicio'] ?? '') <= $dia) {
+            return $t;
+        }
+    }
+    return $tarifas[0] ?? null;
+}
+
+/** "Tarifa 104, hasta el 31/05/2027: lleva 14 h." */
+function textoTarifa(?array $t, string $dia): string
+{
+    return $t ? "Tarifa {$t['numero']}" . ($t['fin'] ? ', hasta el ' . fecha($t['fin'], 'd/m/Y') : '') . ': lleva ' . horasMin($t['minutos']) . '.'
+        . ($t['fin'] && $t['fin'] < $dia ? ' Está caducada: comprueba en FileMaker si falta la nueva.' : '')
         : 'No tiene ninguna tarifa plana abierta en FileMaker.';
 }
 

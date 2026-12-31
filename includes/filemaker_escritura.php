@@ -299,7 +299,7 @@ function horasBonoNuevo(int $clienteId, int $fichajeId = 0): int
 {
     $c = $fichajeId ? consumosDeFichaje($fichajeId) : [];
     $min = $c ? bono((int) end($c)['bono_id'])['minutos'] : query(
-        'SELECT minutos FROM bonos b WHERE cliente_id = :c AND ' . sqlBonoValido('b') . ' ORDER BY fecha DESC, id DESC LIMIT 1',
+        'SELECT minutos FROM bonos b WHERE cliente_id = :c AND ' . sqlBonoValido('b') . ' ORDER BY ' . sqlUltimoBono('b') . ' LIMIT 1',
         [':c' => $clienteId]
     )->fetchColumn();
     if (!$min && fmEscribe()) {

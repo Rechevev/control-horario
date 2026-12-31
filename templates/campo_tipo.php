@@ -4,7 +4,7 @@
  * @var string $tipoSel   tipo elegido ('' = el propuesto para el cliente)
  * @var array  $cobroSel  resultado de cobroCliente() (vacío si aún no hay cliente)
  */
-$__saldo = $cobroSel ? textoSaldo($cobroSel['saldo'], $cobroSel['bonos']) : '';
+$__saldo = $cobroSel ? textoSaldo($cobroSel) : '';
 ?>
 <div class="field">
   <label for="tipo">Tipo de intervención</label>

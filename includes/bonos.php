@@ -110,11 +110,18 @@ function sqlTipoSugerido(string $alias = 'c'): string
         . (fmActivo() ? "IF($alias.fm_tarifa = 1, 'tarifa_plana', 'facturable')" : "'facturable'") . '))';
 }
 
-/** Minutos libres en los bonos activos del cliente (SQL). */
+/** Orden (SQL) del último bono al primero: por número en FileMaker y por fecha en los de la app. */
+function sqlUltimoBono(string $alias = 'b'): string
+{
+    return "CAST($alias.codigo AS UNSIGNED) DESC, $alias.fecha DESC, $alias.id DESC";
+}
+
+/** Minutos libres en el último bono abierto del cliente (SQL). */
 function sqlSaldoCliente(string $alias = 'c'): string
 {
-    return "COALESCE((SELECT SUM(b.minutos - b.minutos_previos - " . sqlConsumido('b') . ")
-                        FROM bonos b WHERE b.cliente_id = $alias.id AND b.activo = 1 AND " . sqlBonoValido('b') . '), 0)';
+    return "COALESCE((SELECT b.minutos - b.minutos_previos - " . sqlConsumido('b') . "
+                        FROM bonos b WHERE b.cliente_id = $alias.id AND b.activo = 1 AND " . sqlBonoValido('b') . '
+                       ORDER BY ' . sqlUltimoBono('b') . ' LIMIT 1), 0)';
 }
 
 function sqlConsumido(string $alias = 'b'): string
@@ -122,22 +129,24 @@ function sqlConsumido(string $alias = 'b'): string
     return "COALESCE((SELECT SUM(x.minutos) FROM bono_consumos x WHERE x.bono_id = $alias.id), 0)";
 }
 
-/** ['tipo', 'saldo' (min), 'bonos' (activos)] de un cliente. */
+/** ['tipo', 'saldo' (min, del último bono), 'bonos' (activos), 'tarifa' (tiene tarifa plana en FileMaker)] de un cliente. */
 function cobroCliente(int $clienteId): array
 {
     $r = query(
         'SELECT ' . sqlTipoSugerido('c') . ' AS tipo, ' . sqlSaldoCliente('c') . ' AS saldo,
-                (SELECT COUNT(*) FROM bonos n WHERE n.cliente_id = c.id AND n.activo = 1 AND ' . sqlBonoValido('n') . ') AS bonos
+                (SELECT COUNT(*) FROM bonos n WHERE n.cliente_id = c.id AND n.activo = 1 AND ' . sqlBonoValido('n') . ') AS bonos, c.fm_tarifa
            FROM clientes c WHERE c.id = :c',
         [':c' => $clienteId]
     )->fetch();
-    return ['tipo' => $r['tipo'] ?? 'facturable', 'saldo' => (int) ($r['saldo'] ?? 0), 'bonos' => (int) ($r['bonos'] ?? 0)];
+    return ['tipo' => $r['tipo'] ?? 'facturable', 'saldo' => (int) ($r['saldo'] ?? 0), 'bonos' => (int) ($r['bonos'] ?? 0),
+            'tarifa' => fmActivo() && ($r['fm_tarifa'] ?? 0)];
 }
 
 /** Texto de ayuda junto al tipo: "Le quedan 3,5 h de bono". */
-function textoSaldo(int $saldo, int $bonos): string
+function textoSaldo(array $cobro): string
 {
-    return $bonos === 0 ? '' : ($saldo > 0 ? 'Le quedan ' . horasMin($saldo) . ' de bono.' : 'Su bono está agotado.');
+    return $cobro['bonos'] === 0 ? '' : ($cobro['saldo'] > 0 ? 'Le quedan ' . horasMin($cobro['saldo']) . ' de bono.' : 'Su bono está agotado.')
+        . ($cobro['tarifa'] ? ' También tiene tarifa plana: se elige al cerrar.' : '');
 }
 
 /** Tipo recibido por POST; si falta o no es válido, el propuesto para el cliente. */
@@ -180,15 +189,14 @@ function saldoBono(array $b): int
     return (int) $b['minutos'] - (int) $b['minutos_previos'] - (int) $b['consumido'];
 }
 
-/** Bonos activos del cliente con horas libres, el más antiguo primero. */
-function bonosConSaldo(int $clienteId): array
+/** Bonos abiertos del cliente, el último primero. Las horas van siempre a ese. */
+function bonosAbiertos(int $clienteId): array
 {
-    $filas = query(
+    return query(
         'SELECT b.*, ' . sqlConsumido('b') . ' AS consumido FROM bonos b
-          WHERE b.cliente_id = :c AND b.activo = 1 AND ' . sqlBonoValido('b') . ' ORDER BY b.fecha, b.id',
+          WHERE b.cliente_id = :c AND b.activo = 1 AND ' . sqlBonoValido('b') . ' ORDER BY ' . sqlUltimoBono('b'),
         [':c' => $clienteId]
     )->fetchAll();
-    return array_values(array_filter($filas, fn ($b) => saldoBono($b) > 0));
 }
 
 /** Importe del último bono del cliente, para proponerlo en el siguiente. */
@@ -255,9 +263,10 @@ function consumosDeFichaje(int $fichajeId): array
  *  - $decision 'aparte': lo que no quepa se facturará aparte.
  * Con FileMaker activo, antes se leen de allí los bonos; si no se puede, no se descuenta
  * nada nuevo, y los bonos que falten se crean allí (crearBonoFm).
- * $preferido: bono del que gastar primero, si el cliente tiene varios.
+ * Se gasta siempre el último bono abierto. De uno anterior solo se conserva lo que este
+ * fichaje haya usado para completarlo (se acabó y el resto pasó al nuevo).
  */
-function repartirEnBonos(int $fichajeId, string $decision = '', ?float $importeBono = null, int $preferido = 0): int
+function repartirEnBonos(int $fichajeId, string $decision = '', ?float $importeBono = null): int
 {
     if (fichajeAnotado($fichajeId)) {
         return 0;
@@ -268,7 +277,7 @@ function repartirEnBonos(int $fichajeId, string $decision = '', ?float $importeB
         $previo = query("SELECT cliente_id FROM fichajes WHERE id = :f AND tipo = 'bono' AND fin IS NOT NULL", [':f' => $fichajeId])->fetchColumn();
         $leido = !$previo || sincronizarBonos((int) $previo) === null;
     }
-    return enTransaccion(function () use ($fichajeId, $decision, $importeBono, $leido, $preferido): int {
+    return enTransaccion(function () use ($fichajeId, $decision, $importeBono, $leido): int {
         // Bloquear al cliente evita que dos técnicos gasten a la vez las mismas horas
         query('SELECT c.id FROM clientes c JOIN fichajes f ON f.cliente_id = c.id WHERE f.id = :f FOR UPDATE', [':f' => $fichajeId]);
         $f = query('SELECT * FROM fichajes WHERE id = :f FOR UPDATE', [':f' => $fichajeId])->fetch();
@@ -276,13 +285,12 @@ function repartirEnBonos(int $fichajeId, string $decision = '', ?float $importeB
         $necesita = $f['tipo'] === 'bono' && $f['fin'] !== null
             ? intdiv(segundosFacturables(strtotime($f['fin']) - strtotime($f['inicio'])), 60) : 0;
 
-        if ($preferido && $leido) {        // se vuelve a repartir desde cero, empezando por ese
-            query('DELETE FROM bono_consumos WHERE fichaje_id = :f AND anotado = 0', [':f' => $fichajeId]);
-        }
+        $decidido = $f['facturado'] || ($f['exceso_aparte'] && $decision === '');
+        $ultimo = (int) (bonosAbiertos($cid)[0]['id'] ?? 0);
         $tiene = 0;
         $consumos = [];
         foreach (consumosDeFichaje($fichajeId) as $c) {
-            if ($f['tipo'] !== 'bono' || (int) $c['cliente_id'] !== $cid) {
+            if ($f['tipo'] !== 'bono' || (int) $c['cliente_id'] !== $cid || (!$decidido && $leido && pasaAlUltimo($c, $ultimo))) {
                 query('DELETE FROM bono_consumos WHERE id = :id', [':id' => $c['id']]);
             } else {
                 $consumos[] = $c;
@@ -315,9 +323,8 @@ function repartirEnBonos(int $fichajeId, string $decision = '', ?float $importeB
             }
         }
 
-        $decidido = $f['facturado'] || ($f['exceso_aparte'] && $decision === '');
         if (!$decidido && $leido) {
-            $tiene += consumirDeBonos($fichajeId, $cid, $necesita - $tiene, $preferido);
+            $tiene += consumirDeBonos($fichajeId, $cid, $necesita - $tiene);
             while ($decision === 'nuevo' && !fmActivo() && $tiene < $necesita) {
                 crearBono($cid, date('Y-m-d'), $importeBono);
                 $tiene += consumirDeBonos($fichajeId, $cid, $necesita - $tiene);
@@ -330,43 +337,47 @@ function repartirEnBonos(int $fichajeId, string $decision = '', ?float $importeB
     });
 }
 
-/** Descuenta hasta $minutos de los bonos con saldo: primero $preferido y luego del más antiguo al más reciente. */
-function consumirDeBonos(int $fichajeId, int $clienteId, int $minutos, int $preferido = 0): int
+/** ¿Esas horas están en un bono anterior sin haberlo completado? Entonces van al último. */
+function pasaAlUltimo(array $consumo, int $ultimo): bool
 {
-    $hecho = 0;
-    $bonos = bonosConSaldo($clienteId);
-    usort($bonos, fn ($a, $b) => ((int) $b['id'] === $preferido) <=> ((int) $a['id'] === $preferido));    // estable: conserva el orden del resto
-    foreach ($bonos as $b) {
-        $m = min($minutos - $hecho, saldoBono($b));
-        if ($m <= 0) {
-            break;
-        }
-        query(
-            'INSERT INTO bono_consumos (bono_id, fichaje_id, minutos) VALUES (:b, :f, :m)
-             ON DUPLICATE KEY UPDATE minutos = minutos + VALUES(minutos)',
-            [':b' => $b['id'], ':f' => $fichajeId, ':m' => $m]
-        );
-        $hecho += $m;
+    return $ultimo > 0 && (int) $consumo['bono_id'] !== $ultimo && saldoBono(bono((int) $consumo['bono_id'])) > 0;
+}
+
+/** Descuenta hasta $minutos del último bono abierto. Devuelve los que caben. */
+function consumirDeBonos(int $fichajeId, int $clienteId, int $minutos): int
+{
+    $b = bonosAbiertos($clienteId)[0] ?? null;
+    $m = $b ? min($minutos, saldoBono($b)) : 0;
+    if ($m <= 0) {
+        return 0;
     }
-    return $hecho;
+    query(
+        'INSERT INTO bono_consumos (bono_id, fichaje_id, minutos) VALUES (:b, :f, :m)
+         ON DUPLICATE KEY UPDATE minutos = minutos + VALUES(minutos)',
+        [':b' => $b['id'], ':f' => $fichajeId, ':m' => $m]
+    );
+    return $m;
 }
 
 /**
  * Qué pasaría al cobrar este fichaje con bono, sin guardar nada:
- * ['necesita', 'cubierto', 'falta', 'nuevos' (bonos a crear), 'horas' (de cada uno), 'reparto' => [['codigo', 'minutos', 'saldo']]]
+ * ['necesita', 'cubierto', 'falta', 'nuevos' (bonos a crear), 'horas' (de cada uno), 'reparto' => [['codigo', 'minutos', 'saldo']],
+ *  'otros' (bonos anteriores abiertos con horas, que no se usan)]
  */
 function previsionBono(array $f): array
 {
     $horas = fmEscribe() ? horasBonoNuevo((int) $f['cliente_id'], (int) $f['id']) : BONO_HORAS;
     $necesita = intdiv(segundosFacturables(strtotime($f['fin']) - strtotime($f['inicio'])), 60);
+    $abiertos = bonosAbiertos((int) $f['cliente_id']);
+    $ultimo = (int) ($abiertos[0]['id'] ?? 0);
     $reparto = [];
     foreach (consumosDeFichaje((int) $f['id']) as $c) {
-        if ((int) $c['cliente_id'] === (int) $f['cliente_id']) {
+        if ((int) $c['cliente_id'] === (int) $f['cliente_id'] && ($f['facturado'] || !pasaAlUltimo($c, $ultimo))) {
             $reparto[(int) $c['bono_id']] = ['codigo' => $c['codigo'], 'minutos' => (int) $c['minutos'], 'saldo' => (int) $c['minutos']];
         }
     }
     $cubierto = array_sum(array_column($reparto, 'minutos'));
-    foreach (bonosConSaldo((int) $f['cliente_id']) as $b) {
+    if ($abiertos && saldoBono($b = $abiertos[0]) > 0) {
         $m = max(0, min($necesita - $cubierto, saldoBono($b)));
         $r = $reparto[(int) $b['id']] ?? ['codigo' => $b['codigo'], 'minutos' => 0, 'saldo' => 0];
         $reparto[(int) $b['id']] = ['codigo' => $b['codigo'], 'minutos' => $r['minutos'] + $m, 'saldo' => $r['saldo'] + saldoBono($b)];
@@ -380,6 +391,7 @@ function previsionBono(array $f): array
         'nuevos'   => (int) ceil($falta / ($horas * 60)),
         'horas'    => $horas,
         'reparto'  => array_values(array_filter($reparto, fn ($r) => $r['minutos'] > 0)),
+        'otros'    => array_filter(array_slice($abiertos, 1), fn ($b) => saldoBono($b) > 0),
     ];
 }
 

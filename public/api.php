@@ -29,7 +29,7 @@ function conCobro(array $clientes): array
     foreach ($clientes as &$c) {
         $cobro = cobroCliente((int) $c['id']);
         $c['tipo']  = $cobro['tipo'];
-        $c['saldo'] = textoSaldo($cobro['saldo'], $cobro['bonos']);
+        $c['saldo'] = textoSaldo($cobro);
     }
     return $clientes;
 }

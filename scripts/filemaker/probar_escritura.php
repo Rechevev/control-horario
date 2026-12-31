@@ -234,21 +234,7 @@ try {
     }
     resultado((int) $a['id'] > 0, 'Número de albarán: ' . valor($a['id']));
     resultado(valor($a['NombreEmpresa']) !== '(vacío)', 'Datos del cliente: ' . (valor($a['NombreEmpresa']) === '(vacío)' ? 'vacíos' : 'rellenos'));
-    resultado((FileMaker::numero($a['Importe_TOTAL']) ?? 0) > 0, 'Importe total: ' . valor($a['Importe_TOTAL']));
-    if ((FileMaker::numero($a['Importe_TOTAL']) ?? 0) <= 0) {
-        // ¿Basta con poner la base y el IVA? Solo en la copia, para saber de qué depende el total
-        $idAlb = (int) $albaran->buscar(PRESENTACIONES['albaran'], ['id' => '==' . (int) $a['id']])[0]['recordId'];
-        ensenarAlbaran($albaran, 'El albarán de la app, tal como queda', $idAlb, array_keys($albaran->campos(PRESENTACIONES['albaran'])['portales']));
-        $base = FileMaker::numero($b['ImporteBono']) ?? 0;
-        foreach (['Con la base' => ['baseImponible_IVA_21' => $base], 'Con el IVA' => ['IVA_Importe' => round($base * 0.21, 2)]] as $que => $campos) {
-            try {
-                $albaran->editar(PRESENTACIONES['albaran'], $idAlb, $campos);
-                echo "  $que: " . importes($albaran->registro(PRESENTACIONES['albaran'], $idAlb)['fieldData']) . "\n";
-            } catch (FileMakerError $ex) {
-                echo "  $que: " . $ex->getMessage() . "\n";
-            }
-        }
-    }
+    resultado($a['cuadra'], 'Importe total: ' . valor($a['Importe_TOTAL']) . ($a['cuadra'] ? ', con la base igual a la línea' : ': no cuadra con la línea'));
     resultado(valor($a['id_Tecnico']) !== '(vacío)', 'Técnico: ' . valor($a['id_Tecnico']));
     $b = $bonos->registro(PRESENTACIONES['bonos'], $idBono)['fieldData'];
     resultado(valor($b['id_Albaran']) === valor($a['id']), "El bono $numero apunta al albarán " . valor($b['id_Albaran']));

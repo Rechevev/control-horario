@@ -1,5 +1,6 @@
 # Configuración local con credenciales (se versiona config/config.example.php)
 config/config.php
+config/config.real.php
 
 # Sistema / editores
 .DS_Store

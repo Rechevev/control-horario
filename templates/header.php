@@ -68,6 +68,9 @@ $__selector = empty($sinSelector);
       </div>
     </header>
 
+    <?php if (fmPruebas()): ?>
+      <div class="viewing-banner"><?= icon('eye') ?><span><strong>Modo de pruebas:</strong> usa las copias de FileMaker y una copia de tus fichajes. Lo que hagas aquí no llega a los datos reales.</span></div>
+    <?php endif; ?>
     <?php if ($__selector && isAdmin() && $__vista !== null): ?>
       <div class="viewing-banner">
         <?= icon('eye') ?><span>Estás viendo los datos de <strong><?= e(userOptions(false)[$__vista] ?? '—') ?></strong></span>

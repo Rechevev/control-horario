@@ -168,10 +168,15 @@ Consignar registros/peticiones [ Con diálogo: Desactivado ]
 - **Por anotar / Anotado:** al pasar las horas a la línea del bono en FileMaker, márcalo en la ficha del bono para no contarlas dos veces. Una intervención anotada no se puede cambiar ni borrar aquí.
 - Los bonos y albaranes nuevos se crean en FileMaker, a mano o desde la app (siguiente apartado). Los que ya tuviera la app no se borran, pero no se muestran mientras `FM_BONOS` esté activo.
 
-**Escribir en FileMaker (apagado por defecto).** De momento solo funciona con las copias: exige `const FM_ESCRIBIR = true;`, `const FM_SUFIJO = '_pruebas';` y una base de datos MySQL aparte cuyo nombre termine en `_pruebas`, porque los números de registro de la copia y del original coinciden. Con cualquier otra configuración no escribe nada.
+**Escribir en FileMaker (apagado por defecto).** De momento solo funciona con las copias: exige `const FM_ESCRIBIR = true;`, `const FM_SUFIJO = '_pruebas';` y una base de datos MySQL aparte cuyo nombre termine en `_pruebas`, porque los números de registro de la copia y del original coinciden. Con cualquier otra configuración no escribe nada. Para activarlo y volver a lo de antes, sin editar nada a mano:
+```bash
+/Applications/XAMPP/xamppfiles/bin/php scripts/filemaker/modo_pruebas.php activar
+/Applications/XAMPP/xamppfiles/bin/php scripts/filemaker/modo_pruebas.php desactivar
+```
+Al activarlo comprueba que la cuenta entra en las copias, hace una copia de la base de datos MySQL y guarda tu configuración en `config/config.real.php`. Un aviso en la web recuerda que estás en modo de pruebas.
 - **Técnico:** cada usuario necesita su id de FileMaker (E1, E4…) en su ficha de *Usuarios*.
 - **Al confirmar el cierre** se añade la línea al bono o a la tarifa plana. La app pone también `horasTotales` (la suma de las líneas) e `isEstadoBono = 0` al llegar al límite, porque por la Data API no se activan los guiones que saltan al escribir en pantalla. Si hay varias tarifas o bonos abiertos, se elige.
-- **Bono que se acaba:** crea otro con las mismas horas y su albarán. Si no es de 10 h, avisa de que hay que ajustar su precio según el acuerdo con el cliente.
+- **Bono que se acaba:** crea otro con las mismas horas y su albarán. Si no es de 10 h, avisa de que hay que ajustar su precio según el acuerdo con el cliente. FileMaker calcula el importe del albarán al guardarlo con la línea ya puesta: la app lo guarda de nuevo y comprueba que la base coincide con la línea; si no, avisa.
 - **Si se corta la conexión,** la línea queda «Sin confirmar». Al reintentar se mira antes si ya está en FileMaker, así que no se duplica; con el bono y el albarán, igual.
 
 ## 4. Cómo funciona el control de propiedad

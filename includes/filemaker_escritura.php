@@ -28,6 +28,7 @@ const FM_DESTINOS = [
 const FM_ACTUACIONES = ['Software', 'Hardware', 'Copias de seguridad', 'Mantenimiento', 'Proyecto'];
 const FM_LIMITES = [10, 20, 30, 40, 50];            // horas para las que hay producto (Bono10…Bono50)
 const FM_HORAS_TARIFA = 10;                         // el único con precio de tarifa; el de los demás se negocia
+const FM_PORTAL_ALBARAN = 'albaranes_DetalleALBARANES';
 const FM_GUION_ALBARAN = 'App_LineaAlbaran';        // archivo albaran: producto, unidades y concepto
 
 // --- FileMaker, sin MySQL ------------------------------------------------------
@@ -89,7 +90,8 @@ function fmCrearBono(FileMaker $bonos, int $fmCliente, int $horas): int
 
 /**
  * Hace lo que el botón CREAR ALBARÁN para un bono: albarán con su línea, enlazado con él.
- * Se puede repetir: si el bono ya tiene albarán, usa ese. Devuelve los campos del albarán.
+ * Se puede repetir: si el bono ya tiene albarán, usa ese. Devuelve los campos del
+ * albarán y 'cuadra': si su importe es correcto.
  */
 function fmCrearAlbaran(FileMaker $bonos, FileMaker $albaran, int $registroBono, string $tecnico): array
 {
@@ -103,13 +105,33 @@ function fmCrearAlbaran(FileMaker $bonos, FileMaker $albaran, int $registroBono,
     $id = $hay ? (int) reset($hay)['recordId']
         : $albaran->crear('Albaranes', ['id_Cliente' => $cliente, 'LimiteHorasBono' => FileMaker::numero($b['LimiteHorasBono']), 'id_Bono' => $numero]);
     // El guion escribe en la primera línea del albarán, así que repetirlo no añade otra
-    $albaran->editar('Albaranes', $id, ['id_Tecnico' => $tecnico], guion: FM_GUION_ALBARAN);
-    $a = $albaran->registro('Albaranes', $id)['fieldData'];
-    $bonos->editar('BonosDeClientes', $registroBono, ['id_Albaran' => (string) $a['id']]);
-    return $a;
+    // FileMaker calcula base, IVA y total al guardar el albarán con la línea ya puesta: la primera
+    // vez la línea aún no está y quedan a 0. Se vuelve a guardar hasta que cuadran con ella
+    for ($i = 0, $bien = false; $i < 3 && !$bien; $i++) {
+        $albaran->editar('Albaranes', $id, ['id_Tecnico' => $tecnico], guion: FM_GUION_ALBARAN);
+        $r = $albaran->registro('Albaranes', $id, FM_PORTAL_ALBARAN);
+        $bien = fmAlbaranCuadra($r);
+    }
+    $bonos->editar('BonosDeClientes', $registroBono, ['id_Albaran' => (string) $r['fieldData']['id']]);
+    return $r['fieldData'] + ['cuadra' => $bien];
+}
+
+/** ¿El total del albarán es mayor que 0 y su base es la suma de sus líneas? */
+function fmAlbaranCuadra(array $registro): bool
+{
+    $a = $registro['fieldData'];
+    $base = (FileMaker::numero($a['baseImponible_IVA_21']) ?? 0) + (FileMaker::numero($a['baseImponible_IVA_0']) ?? 0);
+    $lineas = array_sum(array_map(fn ($l) => FileMaker::numero($l[FM_PORTAL_ALBARAN . '::PrecioDeCoste_x_Unidades'] ?? '') ?? 0, $registro['portalData'][FM_PORTAL_ALBARAN] ?? []));
+    return $base > 0 && abs($base - $lineas) < 0.01 && (FileMaker::numero($a['Importe_TOTAL']) ?? 0) >= $base;
 }
 
 // --- Aplicación ----------------------------------------------------------------
+
+/** ¿Está la app en modo de pruebas (scripts/filemaker/modo_pruebas.php)? */
+function fmPruebas(): bool
+{
+    return defined('FM_SUFIJO') && FM_SUFIJO !== '';
+}
 
 /**
  * ¿Escribe la app en FileMaker? Solo en las copias y con una base de datos MySQL aparte:
@@ -335,11 +357,12 @@ function completarBonosFm(int $clienteId, string $tecnico): ?string
                 query('UPDATE bonos SET fm_completar = 0, fm_albaran = :a WHERE id = :b', [':a' => (string) $a['id'], ':b' => $b['id']]);
                 $total = FileMaker::numero($a['Importe_TOTAL']) ?? 0;
                 $creado = "Se ha creado el bono {$b['codigo']} de " . horasMin($b['minutos']) . " con el albarán {$a['id']}";
+                if (!$a['cuadra']) {
+                    flash('danger', "$creado, pero el importe del albarán no cuadra con su línea. Corrígelo en FileMaker antes de facturarlo.");
+                }
                 if ((int) $b['minutos'] !== FM_HORAS_TARIFA * 60) {
                     flash('warning', "$creado. Hay que ajustar su precio en FileMaker según el acuerdo con el cliente.");
-                } elseif ($total <= 0) {
-                    flash('danger', "$creado, pero el importe ha quedado a 0. Corrígelo en FileMaker antes de facturarlo.");
-                } else {
+                } elseif ($a['cuadra']) {
                     flash('success', "$creado (" . dinero($total) . ').');
                 }
             }

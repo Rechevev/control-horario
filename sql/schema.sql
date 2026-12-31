@@ -16,6 +16,7 @@ CREATE TABLE IF NOT EXISTS usuarios (
   email                  VARCHAR(190) NOT NULL,
   password_hash          VARCHAR(255) NOT NULL,
   rol                    ENUM('admin','usuario') NOT NULL DEFAULT 'usuario',
+  fm_tecnico             VARCHAR(10) NULL,
   activo                 TINYINT(1) NOT NULL DEFAULT 1,
   debe_cambiar_password  TINYINT(1) NOT NULL DEFAULT 0,
   intentos_fallidos      TINYINT UNSIGNED NOT NULL DEFAULT 0,
@@ -45,6 +46,7 @@ CREATE TABLE IF NOT EXISTS clientes (
   cuota_mensual   DECIMAL(10,2) NULL,
   fm_id           INT UNSIGNED NULL,
   fm_tarifa       TINYINT(1) NOT NULL DEFAULT 0,
+  fm_bono_pedido  TINYINT(1) NOT NULL DEFAULT 0,
   activo          TINYINT(1) NOT NULL DEFAULT 1,
   creado_por      INT UNSIGNED NULL,
   creado_en       DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
@@ -161,6 +163,8 @@ CREATE TABLE IF NOT EXISTS bonos (
   activo           TINYINT(1) NOT NULL DEFAULT 1,
   fm_id            INT UNSIGNED NULL,
   fm_leido         DATETIME NULL,
+  fm_albaran       VARCHAR(20) NULL,
+  fm_completar     TINYINT(1) NOT NULL DEFAULT 0,
   creado_por       INT UNSIGNED NULL,
   creado_en        DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
   PRIMARY KEY (id),
@@ -190,6 +194,30 @@ CREATE TABLE IF NOT EXISTS bono_consumos (
   CONSTRAINT fk_consumos_bono FOREIGN KEY (bono_id)
     REFERENCES bonos (id) ON DELETE RESTRICT ON UPDATE CASCADE,
   CONSTRAINT fk_consumos_fichaje FOREIGN KEY (fichaje_id)
+    REFERENCES fichajes (id) ON DELETE CASCADE ON UPDATE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- -------------------------------------------------------------
+--  Líneas que la app escribe en FileMaker. bono_id = 0: tarifa plana.
+--  fm_registro: recordId del bono o la tarifa. ultima_linea: la última
+--  que tenía antes de escribir; si se corta la conexión, permite
+--  comprobar si la línea llegó y no repetirla.
+--   pendiente: no está en FileMaker · enviando: no se sabe · hecha: está.
+-- -------------------------------------------------------------
+CREATE TABLE IF NOT EXISTS fm_lineas (
+  id              INT UNSIGNED NOT NULL AUTO_INCREMENT,
+  fichaje_id      INT UNSIGNED NOT NULL,
+  bono_id         INT UNSIGNED NOT NULL DEFAULT 0,
+  fm_registro     INT UNSIGNED NULL,
+  numero          VARCHAR(20) NULL,
+  minutos         INT NOT NULL DEFAULT 0,
+  tipo_actuacion  VARCHAR(40) NULL,
+  ultima_linea    INT UNSIGNED NOT NULL DEFAULT 0,
+  estado          ENUM('pendiente','enviando','hecha') NOT NULL DEFAULT 'pendiente',
+  actualizado_en  DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+  PRIMARY KEY (id),
+  UNIQUE KEY uq_fm_lineas (fichaje_id, bono_id),
+  CONSTRAINT fk_fm_lineas_fichaje FOREIGN KEY (fichaje_id)
     REFERENCES fichajes (id) ON DELETE CASCADE ON UPDATE CASCADE
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 

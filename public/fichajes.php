@@ -34,7 +34,7 @@ $offset       = ($pagina - 1) * $porPag;
 $filas = query(
     "SELECT f.id, f.inicio, f.fin, f.descripcion, f.coste_hora, f.facturado, f.tipo, f.exceso_aparte,
             c.nombre AS cliente, p.nombre AS proyecto, u.nombre AS propietario,
-            " . sqlMinutosBono('f') . " AS min_bono,
+            " . sqlMinutosBono('f') . " AS min_bono," . (fmEscribe() ? sqlPorAnotar('f') : '0') . " AS por_anotar,
             $seg AS segundos
      " . SQL_FICHAJES_FROM . "
       WHERE $where
@@ -180,7 +180,8 @@ require __DIR__ . '/../templates/header.php';
                 <?= $r['facturado'] ? icon('check') . 'Facturado' : 'Pendiente' ?><?= $r['tipo'] === 'bono' ? ' ' . e(horasMin($extra / 60)) : '' ?>
               </button>
             </form>
-            <?php endif; ?></div>
+            <?php endif; ?>
+            <?php if ($r['por_anotar']): ?><a class="link-aviso" href="fichaje_cierre.php?<?= e(http_build_query(['id' => $r['id'], 'volver' => $volver])) ?>">Por anotar en FileMaker</a><?php endif; ?></div>
           </td>
           <td class="right actions">
             <?php if ($activo): ?>

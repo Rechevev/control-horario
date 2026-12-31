@@ -4,6 +4,7 @@
  * con bono y no quedan horas suficientes, pregunta si se crea un bono nuevo (con su
  * albarán) o si la diferencia se factura aparte.
  *   fichaje_cierre.php?id=5&volver=fichajes.php
+ * Si la app escribe en FileMaker, al confirmar anota allí las horas y crea los bonos.
  * El tiempo ya está guardado: salir sin confirmar no pierde nada.
  */
 require __DIR__ . '/../includes/bootstrap.php';
@@ -17,12 +18,29 @@ if ($f['fin'] === null) {
     redirect("temporizador.php?id=$id");
 }
 if (fichajeAnotado($id)) {
+    if (fmEscribe()) {
+        redirect('fichaje_fm.php?' . http_build_query(['id' => $id, 'volver' => $volver]));
+    }
     flash('warning', AVISO_ANOTADO);
     redirect($volver);
 }
 // Con FileMaker activo se mira allí cómo están el bono y la tarifa plana en este momento
 $fm = fmActivo();
+$escribe = fmEscribe();
 $avisoFm = $fm ? sincronizarBonos($cid) : null;
+$tarifas = [];
+$tarifa = 'Incluida en su cuota. Se añade a sus partes del mes.';
+if ($fm && $avisoFm === null) {
+    try {
+        $tarifa = textoTarifas($tarifas = tarifasAbiertas($cid));
+    } catch (FileMakerError) {
+        $tarifa = 'Incluida en su cuota. No se ha podido leer su tarifa de FileMaker.';
+    }
+}
+$bonosLibres = $escribe ? bonosConSaldo($cid) : [];
+$tarifaId = $tarifas[0]['registro'] ?? 0;
+$actuacion = FM_ACTUACIONES[0];
+$bonoId = 0;
 $errores = [];
 $tipo = $f['tipo'];
 $decision = $f['exceso_aparte'] ? 'aparte' : '';
@@ -49,8 +67,22 @@ if (isPost()) {
     if ($fm && $tipo === 'bono' && $avisoFm !== null && $decision !== 'aparte') {
         $errores['tipo'] = 'No se puede descontar del bono sin leerlo antes. El tiempo ya está guardado: puedes cerrarla más tarde.';
     }
-    if ($fm && $decision === 'nuevo') {
+    if ($fm && !$escribe && $decision === 'nuevo') {
         $decision = '';
+    }
+    $tarifaId = intParam($_POST, 'tarifa') ?? $tarifaId;
+    $actuacion = in_array(input('actuacion'), FM_ACTUACIONES, true) ? input('actuacion') : $actuacion;
+    $bonoId = in_array(intParam($_POST, 'bono'), array_map(fn ($b) => (int) $b['id'], $bonosLibres), true) ? intParam($_POST, 'bono') : 0;
+    $tecnico = $escribe ? query('SELECT fm_tecnico FROM usuarios WHERE id = :u', [':u' => $f['usuario_id']])->fetchColumn() : null;
+    $elegida = array_values(array_filter($tarifas, fn ($t) => $t['registro'] === $tarifaId))[0] ?? null;
+    if ($escribe && in_array($tipo, ['bono', 'tarifa_plana'], true) && !$errores) {
+        if (!$tecnico) {
+            $errores['tipo'] = 'Falta el id de técnico de FileMaker en la ficha de usuario. Lo indica un administrador.';
+        } elseif ($tipo === 'tarifa_plana' && !$elegida) {
+            $errores['tipo'] = $avisoFm !== null || str_contains($tarifa, 'No se ha podido')
+                ? 'No se puede anotar en la tarifa plana sin leerla antes. El tiempo ya está guardado: puedes cerrarla más tarde.'
+                : 'No tiene ninguna tarifa plana abierta en FileMaker. Elige otro tipo o ábrela allí.';
+        }
     }
     if (!$errores) {
         [$guard, $gp] = writeGuard();
@@ -63,7 +95,24 @@ if (isPost()) {
              ':fa' => $fa = facturadoSegunTipo($tipo, (bool) $f['facturado'], $f), ':fa2' => $fa] + $gp
         );
         $ultimo = (int) query('SELECT COALESCE(MAX(id), 0) FROM bonos')->fetchColumn();
-        $falta = repartirEnBonos($id, $decision, $importe);
+        $falta = repartirEnBonos($id, $decision, $importe, $bonoId);
+        // Bonos que faltan, en FileMaker: cada uno con las horas del que se acaba
+        $horas = $escribe && $decision === 'nuevo' && $falta > 0 ? horasBonoNuevo($cid, $id) : 0;
+        for ($i = 0; $horas && $falta > 0 && $i < 5; $i++) {
+            $aviso = crearBonoFm($cid, $horas, $tecnico);
+            $falta = repartirEnBonos($id, 'nuevo');
+            if ($aviso !== null) {
+                flash('warning', $aviso);
+                break;
+            }
+        }
+        // Albarán que quedó pendiente de un bono creado antes desde la app
+        if ($escribe && $tipo === 'bono' && !$horas && ($aviso = completarBonosFm($cid, $tecnico))) {
+            flash('warning', $aviso);
+        }
+        if ($horas && $falta > 0) {
+            redirect('fichaje_cierre.php?' . http_build_query(['id' => $id, 'volver' => $volver]));
+        }
         if ($falta > 0 && $decision === '' && !$f['facturado']) {
             flash('warning', 'No quedan horas suficientes en el bono. Elige qué hacer con lo que falta (' . horasMin($falta) . ').');
             redirect('fichaje_cierre.php?' . http_build_query(['id' => $id, 'volver' => $volver]));
@@ -73,6 +122,18 @@ if (isPost()) {
         flash('success', 'Intervención cerrada como ' . mb_strtolower(TIPOS_FICHAJE[$tipo])
             . ($partes ? ': ' . implode(' y ', $partes) : '') . '.'
             . ($falta > 0 ? ' Se facturan aparte ' . horasMin($falta) . '.' : ''));
+        if ($escribe && in_array($tipo, ['bono', 'tarifa_plana'], true)) {
+            if ($tipo === 'tarifa_plana') {
+                query('UPDATE fm_lineas SET fm_registro = :r, numero = :n, tipo_actuacion = :a WHERE fichaje_id = :f AND bono_id = 0',
+                    [':r' => $elegida['registro'], ':n' => $elegida['numero'], ':a' => $actuacion, ':f' => $id]);
+            }
+            if ($aviso = anotarEnFm($id)) {
+                flash('warning', $aviso);
+                redirect('fichaje_cierre.php?' . http_build_query(['id' => $id, 'volver' => $volver]));
+            }
+            flash('success', 'Horas anotadas en FileMaker.');
+            redirect($volver);
+        }
         // Si se ha creado un bono, se enseña su albarán
         $nuevos = query(
             'SELECT a.id, a.numero, b.codigo FROM bono_consumos bc
@@ -96,14 +157,6 @@ $prev = previsionBono($f);
 $cobro = cobroCliente($cid);
 $habia = $cobro['saldo'] + array_sum(array_column(consumosDeFichaje($id), 'minutos'));   // antes de esta intervención
 $seg = strtotime($f['fin']) - strtotime($f['inicio']);
-$tarifa = 'Incluida en su cuota. Se añade a sus partes del mes.';
-if ($fm && $avisoFm === null) {
-    try {
-        $tarifa = textoTarifas(tarifasAbiertas($cid));
-    } catch (FileMakerError) {
-        $tarifa = 'Incluida en su cuota. No se ha podido leer su tarifa de FileMaker.';
-    }
-}
 $explica = [
     'facturable'   => 'Queda pendiente de facturar.',
     'garantia'     => 'Cuenta como tiempo trabajado, sin coste para el cliente.',
@@ -149,6 +202,35 @@ require __DIR__ . '/../templates/header.php';
       <?php if (isset($errores['tipo'])): ?><small class="error"><?= e($errores['tipo']) ?></small><?php endif; ?>
     </fieldset>
 
+    <?php if ($escribe): ?>
+    <fieldset class="panel-campo ancho" data-panel="tarifa_plana">
+      <?php if (count($tarifas) > 1): ?>
+      <div class="field">
+        <label for="tarifa">Tarifa plana</label>
+        <select id="tarifa" name="tarifa">
+          <?php foreach ($tarifas as $t): ?><option value="<?= $t['registro'] ?>" <?= $t['registro'] === $tarifaId ? 'selected' : '' ?>>N.º <?= e($t['numero']) ?><?= $t['inicio'] ? ' · desde el ' . fecha($t['inicio'], 'd/m/Y') : '' ?> · lleva <?= e(horasMin($t['minutos'])) ?></option><?php endforeach; ?>
+        </select>
+      </div>
+      <?php endif; ?>
+      <div class="field">
+        <label for="actuacion">Tipo de actuación</label>
+        <select id="actuacion" name="actuacion">
+          <?php foreach (FM_ACTUACIONES as $a): ?><option <?= $a === $actuacion ? 'selected' : '' ?>><?= e($a) ?></option><?php endforeach; ?>
+        </select>
+      </div>
+    </fieldset>
+    <?php if (count($bonosLibres) > 1): ?>
+    <fieldset class="panel-campo ancho" data-panel="bono">
+      <div class="field">
+        <label for="bono">Gastar primero</label>
+        <select id="bono" name="bono">
+          <option value="">El reparto que se muestra abajo</option>
+          <?php foreach ($bonosLibres as $b): ?><option value="<?= (int) $b['id'] ?>" <?= (int) $b['id'] === $bonoId ? 'selected' : '' ?>>Bono <?= e($b['codigo']) ?> · quedan <?= e(horasMin(saldoBono($b))) ?></option><?php endforeach; ?>
+        </select>
+      </div>
+    </fieldset>
+    <?php endif; ?>
+    <?php endif; ?>
     <fieldset class="panel-bono" data-panel="bono">
       <ul class="reparto">
         <?php foreach ($prev['reparto'] as $r): ?>
@@ -160,19 +242,20 @@ require __DIR__ . '/../templates/header.php';
         <?php endif; ?>
       </ul>
       <?php if ($preguntar): $n = $prev['nuevos']; ?>
-        <?php if ($fm): ?>
+        <?php if ($fm && !$escribe): ?>
           <p class="pregunta">Faltan <?= e(horasMin($prev['falta'])) ?> de bono</p>
           <p class="hint">Si el cliente quiere otro, créalo en FileMaker con su albarán y <a href="<?= e(urlWith([])) ?>">vuelve a comprobarlo</a>. El tiempo ya está guardado.</p>
-        <?php else: ?><p class="pregunta">¿Crear <?= $n === 1 ? 'un bono nuevo' : "$n bonos nuevos" ?> de <?= e(horasMin(BONO_HORAS * 60)) ?>?</p><?php endif; ?>
+        <?php else: ?><p class="pregunta">¿Crear <?= $n === 1 ? 'un bono nuevo' : "$n bonos nuevos" ?> de <?= e(horasMin($prev['horas'] * 60)) ?>?</p>
+          <?php if ($escribe && $prev['horas'] !== FM_HORAS_TARIFA): ?><p class="hint">Su precio se negocia: habrá que ajustarlo en FileMaker según el acuerdo con el cliente.</p><?php endif; ?><?php endif; ?>
         <div class="opciones">
-          <?php if (!$fm): ?><label class="opcion">
+          <?php if (!$fm || $escribe): ?><label class="opcion">
             <input type="radio" name="decision" value="nuevo" required <?= $decision === 'nuevo' ? 'checked' : '' ?>>
             <span><strong>Sí, crear <?= $n === 1 ? 'bono y albarán' : 'bonos y albaranes' ?></strong>
-              <small>Tras descontar <?= e(horasMin($prev['falta'])) ?>, quedan <?= e(horasMin($n * BONO_HORAS * 60 - $prev['falta'])) ?>.</small></span>
+              <small>Tras descontar <?= e(horasMin($prev['falta'])) ?>, quedan <?= e(horasMin($n * $prev['horas'] * 60 - $prev['falta'])) ?>.</small></span>
           </label><?php endif; ?>
           <label class="opcion">
             <input type="radio" name="decision" value="aparte" required <?= $decision === 'aparte' ? 'checked' : '' ?>>
-            <span><strong><?= $fm ? 'Facturar aparte' : 'No, facturar aparte' ?></strong><small>Pendiente de facturar: <?= e(horasMin($prev['falta'])) ?>.</small></span>
+            <span><strong><?= $fm && !$escribe ? 'Facturar aparte' : 'No, facturar aparte' ?></strong><small>Pendiente de facturar: <?= e(horasMin($prev['falta'])) ?>.</small></span>
           </label>
         </div>
         <?php if (!$fm): ?><fieldset class="panel-campo" data-panel="bono" data-decision="nuevo">

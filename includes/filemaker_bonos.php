@@ -9,7 +9,8 @@ declare(strict_types=1);
  *  bonos guarda una copia de cada uno y el reparto de horas funciona igual:
  *     saldo = límite - horasTotales de FileMaker - horas de la app aún sin anotar allí
  *  Por eso minutos_previos = horasTotales menos lo que la app sabe que ya está
- *  anotado (bono_consumos.anotado). Este archivo solo LEE de FileMaker.
+ *  anotado (bono_consumos.anotado). Este archivo solo LEE de FileMaker; lo que
+ *  escribe está en filemaker_escritura.php.
  * =============================================================================
  */
 
@@ -24,18 +25,28 @@ function sqlBonoValido(string $alias = 'b'): string
     return $alias . '.fm_id IS ' . (fmActivo() ? 'NOT NULL' : 'NULL');
 }
 
-/** ¿Sus horas ya están en FileMaker? Entonces no se cambian aquí sin corregirlas allí. */
+/** ¿Sus horas ya están (o pueden estar) en FileMaker? Entonces no se cambian aquí sin corregirlas allí. */
 function fichajeAnotado(int $fichajeId): bool
 {
-    return (bool) query('SELECT 1 FROM bono_consumos WHERE fichaje_id = :f AND anotado = 1 LIMIT 1', [':f' => $fichajeId])->fetchColumn();
+    return (bool) query(
+        "SELECT 1 FROM bono_consumos WHERE fichaje_id = :f AND anotado = 1
+          UNION SELECT 1 FROM fm_lineas WHERE fichaje_id = :f2 AND estado <> 'pendiente' LIMIT 1",
+        [':f' => $fichajeId, ':f2' => $fichajeId]
+    )->fetchColumn();
 }
 
-const AVISO_ANOTADO = 'Esta intervención ya está anotada en FileMaker. Para cambiarla, corrígela allí y márcala como «Por anotar» en la ficha del bono.';
+const AVISO_ANOTADO = 'Esta intervención ya está anotada en FileMaker. Para cambiarla, corrígela allí y márcala aquí como «Por anotar».';
+
+/** Abre un archivo; con FM_SUFIJO, el de la copia de pruebas ('bonos' => 'bonos_pruebas'). */
+function fmAbrir(string $archivo): FileMaker
+{
+    return FileMaker::desdeConfig($archivo . (defined('FM_SUFIJO') ? FM_SUFIJO : ''));
+}
 
 /** Lee registros de un archivo y cierra la sesión. */
 function fmBuscar(string $archivo, string $presentacion, array $criterio): array
 {
-    $fm = FileMaker::desdeConfig($archivo);
+    $fm = fmAbrir($archivo);
     try {
         return $fm->buscar($presentacion, $criterio);
     } finally {
@@ -103,12 +114,12 @@ function guardarBonoFm(int $clienteId, array $r): void
     $datos = [
         ':c' => $clienteId, ':co' => trim((string) $d['numeroBono']) ?: "FM-$fmId", ':f' => FileMaker::fecha($d['fechaCreacion']) ?? date('Y-m-d'),
         ':m' => $minutos, ':mp' => (int) round((FileMaker::numero($d['horasTotales']) ?? 0) * 60) - $anotados,
-        ':i' => FileMaker::numero($d['ImporteBono']), ':a' => (int) $abierto, ':l' => ahora(),
+        ':i' => FileMaker::numero($d['ImporteBono']), ':a' => (int) $abierto, ':l' => ahora(), ':al' => trim((string) $d['id_Albaran']) ?: null,
     ];
     $id
-        ? query('UPDATE bonos SET cliente_id = :c, codigo = :co, fecha = :f, minutos = :m, minutos_previos = :mp, importe = :i, activo = :a, fm_leido = :l WHERE id = :id', $datos + [':id' => $id])
-        : query('INSERT INTO bonos (cliente_id, codigo, fecha, minutos, minutos_previos, importe, activo, fm_leido, fm_id, creado_por)
-                 VALUES (:c, :co, :f, :m, :mp, :i, :a, :l, :fm, :u)', $datos + [':fm' => $fmId, ':u' => currentUserId()]);
+        ? query('UPDATE bonos SET cliente_id = :c, codigo = :co, fecha = :f, minutos = :m, minutos_previos = :mp, importe = :i, activo = :a, fm_leido = :l, fm_albaran = :al WHERE id = :id', $datos + [':id' => $id])
+        : query('INSERT INTO bonos (cliente_id, codigo, fecha, minutos, minutos_previos, importe, activo, fm_leido, fm_albaran, fm_id, creado_por)
+                 VALUES (:c, :co, :f, :m, :mp, :i, :a, :l, :al, :fm, :u)', $datos + [':fm' => $fmId, ':u' => currentUserId()]);
 }
 
 /**
@@ -138,17 +149,19 @@ function sincronizarBonos(int $clienteId, bool $releer = false): ?string
         foreach ($filas as $r) {
             guardarBonoFm($clienteId, $r);
         }
+        reconocerBonoPedido($clienteId);
     });
     return $hechos[$clienteId] = null;
 }
 
-/** Tarifas planas abiertas del cliente: [['numero', 'inicio', 'fin', 'minutos', 'tipo'], ...]. Lanza FileMakerError. */
+/** Tarifas planas abiertas del cliente: [['registro', 'numero', 'inicio', 'fin', 'minutos', 'tipo'], ...]. Lanza FileMakerError. */
 function tarifasAbiertas(int $clienteId): array
 {
     $fmId = fmIdCliente($clienteId);
     $filas = $fmId === null ? [] : fmBuscar('tarifasplanas', 'TarifasPlanas', ['_fKCliente' => "==$fmId", 'isEstadoTarifa' => '==1']);
     query('UPDATE clientes SET fm_tarifa = :t WHERE id = :c', [':t' => (int) (bool) $filas, ':c' => $clienteId]);
     return array_map(fn ($r) => [
+        'registro' => (int) $r['recordId'],
         'numero'  => (string) $r['fieldData']['__pKTarifaPlana'],
         'inicio'  => FileMaker::fecha($r['fieldData']['FechaInicio']),
         'fin'     => FileMaker::fecha($r['fieldData']['FechaFinalizacion']),

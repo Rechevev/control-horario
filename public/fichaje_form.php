@@ -104,6 +104,9 @@ if (isPost()) {
         if ($falta > 0 && !query('SELECT facturado OR exceso_aparte FROM fichajes WHERE id = :id', [':id' => $id])->fetchColumn()) {
             redirect("fichaje_cierre.php?id=$id&volver=fichajes.php");      // no cabe en el bono: hay que decidir
         }
+        if (fmEscribe() && $fin && in_array($tipo, ['bono', 'tarifa_plana'], true) && !fichajeAnotado($id)) {
+            redirect("fichaje_cierre.php?id=$id&volver=fichajes.php");      // falta anotarlo en FileMaker
+        }
         redirect('fichajes.php');
     }
 }

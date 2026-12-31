@@ -420,6 +420,8 @@ input:disabled { background: var(--surface-2); color: var(--muted); }
 .reparto .falta { color: var(--warning); font-weight: 600; padding-top: 6px; border-top: 1px dashed var(--border); }
 .pregunta { margin: 16px 0 10px; font-weight: 600; }
 .panel-campo { margin-top: 14px !important; max-width: 220px; }
+.panel-campo.ancho { max-width: 400px; }
+.panel-campo .field + .field { margin-top: 12px; }
 
 /* Bonos */
 .saldo { display: flex; flex-direction: column; gap: 5px; min-width: 150px; }

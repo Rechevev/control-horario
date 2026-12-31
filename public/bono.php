@@ -17,6 +17,8 @@ if (isPost() && input('accion') === 'anotar' && fmActivo()) {
         [':c' => intParam($_POST, 'consumo') ?? 0, ':b' => $id])->fetch() ?: abort(404, 'El parte no existe.');
     requireOwned('fichajes', $consumo['fichaje_id']);
     $valor = input('valor') === '1' ? 1 : 0;
+    // Marcado a mano: lo que la app supiera de esa línea deja de valer
+    query('DELETE FROM fm_lineas WHERE fichaje_id = :f AND bono_id = :b', [':f' => $consumo['fichaje_id'], ':b' => $id]);
     $marcar = fn (int $v) => query('UPDATE bono_consumos SET anotado = :v WHERE id = :c', [':v' => $v, ':c' => $consumo['id']]);
     $marcar($valor);
     if ($aviso = sincronizarBonos((int) $b['cliente_id'], true)) {
@@ -25,6 +27,14 @@ if (isPost() && input('accion') === 'anotar' && fmActivo()) {
     } else {
         flash('success', $valor ? 'Marcado como anotado en FileMaker.' : 'Marcado como pendiente de anotar en FileMaker.');
     }
+    redirect("bono.php?id=$id");
+}
+
+// Bono creado desde la app al que le falta el albarán (se cortó la conexión)
+if (isPost() && input('accion') === 'completar' && fmEscribe()) {
+    $t = (string) query('SELECT fm_tecnico FROM usuarios WHERE id = :u', [':u' => currentUserId()])->fetchColumn();
+    $aviso = $t !== '' ? completarBonosFm((int) $b['cliente_id'], $t) : 'Falta tu id de técnico de FileMaker en tu ficha de usuario.';
+    $aviso && flash('warning', $aviso);
     redirect("bono.php?id=$id");
 }
 
@@ -83,6 +93,10 @@ require __DIR__ . '/../templates/header.php';
     <h3><?= e($b['cliente']) ?> <span class="muted">· <?= e($b['codigo']) ?> · <?= fecha($b['fecha'], 'd/m/Y') ?></span></h3>
     <div class="btn-row no-print">
       <?php if ($b['albaran_id']): ?><a href="albaran.php?id=<?= (int) $b['albaran_id'] ?>" class="btn btn-sm"><?= icon('file') ?> <?= e($b['albaran']) ?></a><?php endif; ?>
+      <?php if ($b['fm_albaran']): ?><span class="badge">Albarán <?= e($b['fm_albaran']) ?></span><?php endif; ?>
+      <?php if ($b['fm_completar'] && fmEscribe()): ?>
+        <form method="post"><?= csrfField() ?><input type="hidden" name="accion" value="completar"><button class="btn btn-sm btn-primary"><?= icon('file') ?> Crear su albarán</button></form>
+      <?php endif; ?>
       <button type="button" class="btn btn-sm" data-print><?= icon('print') ?> Imprimir</button>
     </div>
   </div>

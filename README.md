@@ -28,6 +28,8 @@ control-horario/
 │   ├── horario.php             ← funciones del control horario (duraciones, catálogo, totales, filtros)
 │   ├── bonos.php               ← tipos de intervención, reparto en bonos y albaranes
 │   ├── filemaker.php           ← conexión con FileMaker (Data API)
+│   ├── filemaker_bonos.php     ← bonos y tarifas planas leídos de FileMaker
+│   ├── filemaker_escritura.php ← líneas, bonos y albaranes que la app escribe allí
 │   ├── importar.php            ← lectura de CSV y XLSX sin librerías
 │   ├── anydesk.php             ← conexiones de AnyDesk en la web (pendientes, cliente habitual)
 │   └── anydesk_registro.php    ← interpreta el registro anydesk.trace
@@ -37,6 +39,7 @@ control-horario/
 │   ├── fichaje_accion.php      ← iniciar / guardar / detener / continuar / facturado (POST)
 │   ├── fichajes.php, fichaje_form.php, fichaje_borrar.php
 │   ├── fichaje_cierre.php      ← tipo de la intervención y bono nuevo al terminar
+│   ├── fichaje_fm.php          ← lo anotado en FileMaker y lo que falta
 │   ├── bonos.php, bono.php, bono_form.php, albaranes.php, albaran.php, tarifas_planas.php
 │   ├── exportar_ics.php, exportar_csv.php
 │   ├── clientes.php, cliente_form.php, proyecto_form.php, clientes_importar.php
@@ -47,7 +50,8 @@ control-horario/
 │   ├── migracion_001_control_horario.sql ← para una BD que ya tiene la plantilla
 │   ├── migracion_002_anydesk.sql         ← conexiones de AnyDesk (la ejecuta instalar.php)
 │   ├── migracion_003_bonos.sql           ← tipos de intervención, bonos y albaranes
-│   └── migracion_004_filemaker.sql       ← vínculo con FileMaker
+│   ├── migracion_004_filemaker.sql       ← vínculo con FileMaker
+│   └── migracion_005_filemaker_escritura.sql ← lo que la app escribe en FileMaker
 └── scripts/
     ├── crear_admin.php
     ├── filemaker/explorar.php  ← comprueba la conexión y lista presentaciones y campos
@@ -146,7 +150,7 @@ Sin nombres, lista los archivos del servidor e indica en cuáles entra la cuenta
 
 `php scripts/filemaker/comprobar.php` lee los bonos y las tarifas planas y enseña recuentos: si `horasTotales` coincide con la suma de sus líneas, qué significan los estados, la numeración y los id de técnico. No cambia nada ni enseña nombres, descripciones o importes.
 
-**Probar la escritura en una copia.** `php scripts/filemaker/probar_escritura.php` crea un bono, sus líneas, su albarán y una línea de tarifa plana, y dice qué rellena FileMaker solo. Solo escribe en `bonos_pruebas`, `albaran_pruebas` y `tarifasplanas_pruebas`; de los originales cuenta los registros antes y después. La cuenta de la app necesita también acceso a `movim_pruebas` (líneas de los albaranes, con permiso para crear) y a `gtarifas_pruebas` (precios). Necesita en `albaran_pruebas` el guion `App_LineaAlbaran`, que se ejecuta sobre el albarán recién creado y no usa el portapapeles:
+**Probar la escritura en una copia.** `php scripts/filemaker/probar_escritura.php` crea un bono, sus líneas, su albarán y una línea de tarifa plana con las mismas funciones que la app. Antes enseña, sin datos de clientes, los importes de los últimos albaranes de bono, para compararlos con el suyo. Solo escribe en `bonos_pruebas`, `albaran_pruebas` y `tarifasplanas_pruebas`; de los originales cuenta los registros antes y después. La cuenta de la app necesita también acceso a `movim_pruebas` (líneas de los albaranes, con permiso para crear) y a `gtarifas_pruebas` (precios). Necesita en `albaran_pruebas` el guion `App_LineaAlbaran`, que se ejecuta sobre el albarán recién creado y no usa el portapapeles:
 ```
 Establecer campo [ albaranes_DetalleALBARANES::id_Producto ; "Bono" & ALBARANES::LimiteHorasBono ]
 Establecer campo [ albaranes_DetalleALBARANES::Unidades ; 1 ]
@@ -154,14 +158,21 @@ Establecer campo [ albaranes_DetalleALBARANES::Concepto ; "BONO DE " & ALBARANES
 Consignar registros/peticiones [ Con diálogo: Desactivado ]
 ```
 
-**Usar los bonos de FileMaker.** Ejecuta la migración 004 (hace falta aunque no uses FileMaker) y añade `const FM_BONOS = true;` en `config/config.php`:
+**Usar los bonos de FileMaker.** Ejecuta las migraciones 004 y 005 (hacen falta aunque no uses FileMaker) y añade `const FM_BONOS = true;` en `config/config.php`:
 ```bash
 /Applications/XAMPP/xamppfiles/bin/mysql -u root control_horario < sql/migracion_004_filemaker.sql
+/Applications/XAMPP/xamppfiles/bin/mysql -u root control_horario < sql/migracion_005_filemaker_escritura.sql
 ```
 - **Vincular clientes:** *Bonos > Actualizar desde FileMaker* lee los bonos y tarifas abiertos y une los clientes que se llaman igual en los dos sitios. Los demás se unen con el **N.º de cliente en FileMaker** de su ficha (admin).
 - **Al cerrar una intervención** se lee el bono en ese momento. Saldo = `LimiteHorasBono` - `horasTotales` - horas de la app aún **por anotar** en FileMaker. Solo cuentan los bonos con `isEstadoBono = 1`. Sin conexión no se descuenta nada: el tiempo queda guardado y se cierra después.
 - **Por anotar / Anotado:** al pasar las horas a la línea del bono en FileMaker, márcalo en la ficha del bono para no contarlas dos veces. Una intervención anotada no se puede cambiar ni borrar aquí.
-- Los bonos y albaranes nuevos se crean en FileMaker. Los que ya tuviera la app no se borran, pero no se muestran mientras `FM_BONOS` esté activo.
+- Los bonos y albaranes nuevos se crean en FileMaker, a mano o desde la app (siguiente apartado). Los que ya tuviera la app no se borran, pero no se muestran mientras `FM_BONOS` esté activo.
+
+**Escribir en FileMaker (apagado por defecto).** De momento solo funciona con las copias: exige `const FM_ESCRIBIR = true;`, `const FM_SUFIJO = '_pruebas';` y una base de datos MySQL aparte cuyo nombre termine en `_pruebas`, porque los números de registro de la copia y del original coinciden. Con cualquier otra configuración no escribe nada.
+- **Técnico:** cada usuario necesita su id de FileMaker (E1, E4…) en su ficha de *Usuarios*.
+- **Al confirmar el cierre** se añade la línea al bono o a la tarifa plana. La app pone también `horasTotales` (la suma de las líneas) e `isEstadoBono = 0` al llegar al límite, porque por la Data API no se activan los guiones que saltan al escribir en pantalla. Si hay varias tarifas o bonos abiertos, se elige.
+- **Bono que se acaba:** crea otro con las mismas horas y su albarán. Si no es de 10 h, avisa de que hay que ajustar su precio según el acuerdo con el cliente.
+- **Si se corta la conexión,** la línea queda «Sin confirmar». Al reintentar se mira antes si ya está en FileMaker, así que no se duplica; con el bono y el albarán, igual.
 
 ## 4. Cómo funciona el control de propiedad
 

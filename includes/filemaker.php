@@ -108,15 +108,15 @@ final class FileMaker
      * Recorre todos los registros de una presentación, por páginas. Solo lectura.
      * Cada uno: ['fieldData' => [...], 'portalData' => [portal => [...]], 'recordId' => ...]
      * Solo trae las líneas de $portal (hasta 1000 por registro), o ninguna si se omite.
+     * $desde: posición del primero (la última es total()).
      */
-    public function registros(string $presentacion, ?string $portal = null): Generator
+    public function registros(string $presentacion, ?string $portal = null, int $desde = 1): Generator
     {
         $pagina = 100;
         $opciones = ['portal' => json_encode($portal === null ? [] : [$portal], JSON_UNESCAPED_UNICODE)];
         if ($portal !== null) {
             $opciones["_limit.$portal"] = 1000;
         }
-        $desde = 1;
         do {
             try {
                 $r = $this->pedir('GET', '/layouts/' . rawurlencode($presentacion) . '/records?'
@@ -169,11 +169,32 @@ final class FileMaker
         return (int) $r['recordId'];
     }
 
-    /** ESCRIBE: cambia campos de un registro y añade $linea a su portal. */
-    public function editar(string $presentacion, int $id, array $campos, string $portal = '', array $linea = []): void
+    /**
+     * ESCRIBE: cambia campos de un registro, añade $linea a su portal y ejecuta un guion sobre él.
+     * Con $modId solo escribe si nadie ha cambiado el registro desde que se leyó (error 306).
+     */
+    public function editar(string $presentacion, int $id, array $campos, string $portal = '', array $linea = [], string $modId = '', string $guion = ''): void
     {
-        $this->pedir('PATCH', '/layouts/' . rawurlencode($presentacion) . "/records/$id",
-            json_encode(['fieldData' => (object) $campos] + ($portal === '' ? [] : ['portalData' => [$portal => [$linea]]]), JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR));
+        $r = $this->pedir('PATCH', '/layouts/' . rawurlencode($presentacion) . "/records/$id",
+            json_encode(['fieldData' => (object) $campos] + ($portal === '' ? [] : ['portalData' => [$portal => [$linea]]])
+                + ($modId === '' ? [] : ['modId' => $modId]) + ($guion === '' ? [] : ['script' => $guion]), JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR));
+        $error = (string) ($r['scriptError'] ?? '0');
+        if ($guion !== '' && $error !== '0') {
+            throw new FileMakerError("El guion «{$guion}» dio el error $error.", (int) $error);
+        }
+    }
+
+    /** Nombres de los guiones del archivo, también dentro de carpetas. */
+    public function guiones(): array
+    {
+        $nombres = [];
+        $recorrer = function (array $lista) use (&$recorrer, &$nombres): void {
+            foreach ($lista as $g) {
+                !empty($g['isFolder']) ? $recorrer($g['folderScriptNames'] ?? []) : $nombres[] = (string) ($g['name'] ?? '');
+            }
+        };
+        $recorrer($this->pedir('GET', '/scripts')['scripts'] ?? []);
+        return $nombres;
     }
 
     /** Cierra la sesión en el servidor (si no, ocupa una conexión hasta que caduca). */
@@ -242,6 +263,8 @@ final class FileMaker
                 '802' => ' Comprueba el nombre del archivo y que esté abierto en el servidor.',
                 '104' => ' Ese guion no existe en el archivo.',
                 '105' => ' Esa presentación no existe.',
+                '301' => ' Alguien tiene ese registro abierto en FileMaker. Vuelve a intentarlo cuando lo cierre.',
+                '306' => ' Alguien lo ha cambiado en FileMaker en este momento. Vuelve a intentarlo.',
                 '200', '201', '202', '203', '204' => ' La cuenta no tiene permiso para esto en ese archivo: revisa su conjunto de privilegios.',
                 default => '',
             };

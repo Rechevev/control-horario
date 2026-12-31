@@ -1,0 +1,353 @@
+<?php
+declare(strict_types=1);
+
+/**
+ * =============================================================================
+ *  LO QUE LA APP ESCRIBE EN FILEMAKER
+ * =============================================================================
+ *  Líneas de bono y de tarifa plana, bonos nuevos y su albarán. Apagado por
+ *  defecto (FM_ESCRIBIR) y, de momento, solo en las copias (FM_SUFIJO).
+ *
+ *  Por la Data API no se activan los guiones que FileMaker lanza al escribir a mano
+ *  en una presentación. Por eso la app pone también horasTotales (la suma de las
+ *  líneas) y cierra el bono al llegar a su límite, en la misma petición que la línea.
+ *
+ *  Si la conexión se corta a mitad no se sabe si FileMaker llegó a guardar. Nada se
+ *  repite a ciegas: antes de volver a escribir se mira si la línea, el bono o el
+ *  albarán ya están allí.
+ *
+ *  Las funciones fm...() de la primera parte no usan MySQL: son las mismas que
+ *  ejecuta scripts/filemaker/probar_escritura.php.
+ * =============================================================================
+ */
+
+const FM_DESTINOS = [
+    'bono'   => ['archivo' => 'bonos', 'presentacion' => 'BonosDeClientes', 'portal' => 'bono_lineasBONO', 'total' => 'horasTotales'],
+    'tarifa' => ['archivo' => 'tarifasplanas', 'presentacion' => 'TarifasPlanas', 'portal' => 'TarifaPlana_Lineas', 'total' => 'HorasTotales'],
+];
+const FM_ACTUACIONES = ['Software', 'Hardware', 'Copias de seguridad', 'Mantenimiento', 'Proyecto'];
+const FM_LIMITES = [10, 20, 30, 40, 50];            // horas para las que hay producto (Bono10…Bono50)
+const FM_HORAS_TARIFA = 10;                         // el único con precio de tarifa; el de los demás se negocia
+const FM_GUION_ALBARAN = 'App_LineaAlbaran';        // archivo albaran: producto, unidades y concepto
+
+// --- FileMaker, sin MySQL ------------------------------------------------------
+
+/** Suma de las horas de las líneas de un registro. */
+function fmSumaLineas(array $registro, string $portal): float
+{
+    return array_sum(array_map(fn ($l) => FileMaker::numero($l["$portal::HoraTrabajo"]) ?? 0, $registro['portalData'][$portal] ?? []));
+}
+
+/** recordId de la última línea de un registro (0 si no tiene). */
+function fmUltimaLinea(array $registro, string $portal): int
+{
+    return max([0, ...array_map('intval', array_column($registro['portalData'][$portal] ?? [], 'recordId'))]);
+}
+
+/**
+ * Añade una línea y pone al día el total y el estado. Si se cortó un intento anterior,
+ * $ultimaAntes es la última línea que había entonces: si la nueva ya está, no se repite.
+ * $avisar(int) recibe la última línea justo antes de escribir.
+ * $d: fecha (AAAA-MM-DD), horas, tecnico, descripcion y tipo (solo tarifas).
+ * Error con código 0: no se sabe si se escribió. Con otro código: seguro que no.
+ */
+function fmEscribirLinea(FileMaker $fm, string $destino, int $registro, array $d, ?int $ultimaAntes = null, ?callable $avisar = null): void
+{
+    ['presentacion' => $p, 'portal' => $portal, 'total' => $total] = FM_DESTINOS[$destino];
+    $r = $fm->registro($p, $registro, $portal);
+    foreach ($ultimaAntes === null ? [] : $r['portalData'][$portal] ?? [] as $l) {
+        if ((int) $l['recordId'] > $ultimaAntes && FileMaker::fecha($l["$portal::FechaTrabajo"]) === $d['fecha']
+            && FileMaker::numero($l["$portal::HoraTrabajo"]) === round($d['horas'], 2) && trim((string) $l["$portal::id_Tecnico"]) === $d['tecnico']) {
+            return;
+        }
+    }
+    $suma = round(fmSumaLineas($r, $portal) + $d['horas'], 2);
+    $campos = [$total => $suma];
+    if ($destino === 'bono') {
+        $limite = FileMaker::numero($r['fieldData']['LimiteHorasBono']) ?? 0;
+        if ((int) FileMaker::numero($r['fieldData']['isEstadoBono']) !== 1 || $suma > $limite + 0.001) {
+            throw new FileMakerError('El bono ha cambiado en FileMaker y estas horas ya no caben.', -1);
+        }
+        $campos += $suma > $limite - 0.001 ? ['isEstadoBono' => 0] : [];
+    } elseif ((int) FileMaker::numero($r['fieldData']['isEstadoTarifa']) !== 1) {
+        throw new FileMakerError('La tarifa plana se ha cerrado en FileMaker.', -1);
+    }
+    $avisar && $avisar(fmUltimaLinea($r, $portal));
+    $fm->editar($p, $registro, $campos, $portal, [
+        "$portal::FechaTrabajo" => date('m/d/Y', strtotime($d['fecha'])),
+        "$portal::HoraTrabajo"  => round($d['horas'], 2),
+        "$portal::Descripcion"  => $d['descripcion'],
+        "$portal::id_Tecnico"   => $d['tecnico'],
+    ] + ($destino === 'tarifa' ? ["$portal::TipoActuacion" => $d['tipo']] : []), (string) ($r['modId'] ?? ''));
+}
+
+/** Crea un bono (el número lo pone FileMaker). Devuelve su recordId. */
+function fmCrearBono(FileMaker $bonos, int $fmCliente, int $horas): int
+{
+    return $bonos->crear('BonosDeClientes', ['id_Cliente' => $fmCliente, 'LimiteHorasBono' => $horas]);
+}
+
+/**
+ * Hace lo que el botón CREAR ALBARÁN para un bono: albarán con su línea, enlazado con él.
+ * Se puede repetir: si el bono ya tiene albarán, usa ese. Devuelve los campos del albarán.
+ */
+function fmCrearAlbaran(FileMaker $bonos, FileMaker $albaran, int $registroBono, string $tecnico): array
+{
+    $b = $bonos->registro('BonosDeClientes', $registroBono)['fieldData'];
+    $numero = (int) $b['numeroBono'];
+    $cliente = (int) $b['id_Cliente'];
+    if ($numero <= 0 || $cliente <= 0) {
+        throw new FileMakerError('El bono no tiene número o cliente en FileMaker.', -1);
+    }
+    $hay = array_filter($albaran->buscar('Albaranes', ['id_Bono' => "==$numero"]), fn ($a) => (int) $a['fieldData']['id_Cliente'] === $cliente);
+    $id = $hay ? (int) reset($hay)['recordId']
+        : $albaran->crear('Albaranes', ['id_Cliente' => $cliente, 'LimiteHorasBono' => FileMaker::numero($b['LimiteHorasBono']), 'id_Bono' => $numero]);
+    // El guion escribe en la primera línea del albarán, así que repetirlo no añade otra
+    $albaran->editar('Albaranes', $id, ['id_Tecnico' => $tecnico], guion: FM_GUION_ALBARAN);
+    $a = $albaran->registro('Albaranes', $id)['fieldData'];
+    $bonos->editar('BonosDeClientes', $registroBono, ['id_Albaran' => (string) $a['id']]);
+    return $a;
+}
+
+// --- Aplicación ----------------------------------------------------------------
+
+/**
+ * ¿Escribe la app en FileMaker? Solo en las copias y con una base de datos MySQL aparte:
+ * los números de registro de la copia y del original coinciden y no deben mezclarse.
+ */
+function fmEscribe(): bool
+{
+    return fmActivo() && defined('FM_ESCRIBIR') && FM_ESCRIBIR
+        && defined('FM_SUFIJO') && FM_SUFIJO === '_pruebas' && str_ends_with(DB_NAME, '_pruebas');
+}
+
+/** Mensaje de un error al escribir. */
+function fmTextoError(FileMakerError $ex): string
+{
+    error_log('FileMaker: ' . $ex->getMessage());
+    return $ex->getCode() !== 0 ? $ex->getMessage()
+        : 'Se ha cortado la conexión con FileMaker y no se sabe si ha llegado a guardarse. Vuelve a intentarlo: antes se comprueba allí, así que no se duplica.';
+}
+
+/** Ejecuta $fn sin que otra petición escriba a la vez para ese cliente. */
+function fmConBloqueo(int $clienteId, callable $fn): ?string
+{
+    $clave = 'fm_' . DB_NAME . "_$clienteId";
+    if (!query('SELECT GET_LOCK(:k, 15)', [':k' => $clave])->fetchColumn()) {
+        return 'Otro técnico está anotando horas de este cliente. Vuelve a intentarlo en unos segundos.';
+    }
+    try {
+        return $fn();
+    } finally {
+        query('SELECT RELEASE_LOCK(:k)', [':k' => $clave]);
+    }
+}
+
+/** Un fichaje de tarifa plana terminado queda con su línea por anotar; si deja de serlo, se quita. */
+function prepararLineaTarifa(int $fichajeId): void
+{
+    if (!fmEscribe()) {
+        return;
+    }
+    if (query("SELECT 1 FROM fichajes WHERE id = :f AND tipo = 'tarifa_plana' AND fin IS NOT NULL", [':f' => $fichajeId])->fetchColumn()) {
+        query('INSERT IGNORE INTO fm_lineas (fichaje_id, bono_id) VALUES (:f, 0)', [':f' => $fichajeId]);
+    } else {
+        query("DELETE FROM fm_lineas WHERE fichaje_id = :f AND bono_id = 0 AND estado = 'pendiente'", [':f' => $fichajeId]);
+    }
+}
+
+/** Condición SQL: al fichaje le faltan horas por anotar en FileMaker. */
+function sqlPorAnotar(string $alias = 'f'): string
+{
+    return "($alias.fin IS NOT NULL AND (EXISTS (SELECT 1 FROM bono_consumos pa WHERE pa.fichaje_id = $alias.id AND pa.anotado = 0)
+              OR EXISTS (SELECT 1 FROM fm_lineas pl WHERE pl.fichaje_id = $alias.id AND pl.estado <> 'hecha')))";
+}
+
+/** Lo que un fichaje tiene o debe tener en FileMaker: [['bono_id', 'numero', 'minutos', 'estado', 'fm_registro', ...], ...] */
+function lineasFm(int $fichajeId): array
+{
+    return query(
+        "SELECT bc.bono_id, b.codigo AS numero, bc.minutos, IF(bc.anotado = 1, 'hecha', COALESCE(l.estado, 'pendiente')) AS estado,
+                b.fm_id AS fm_registro, NULL AS tipo_actuacion, l.ultima_linea
+           FROM bono_consumos bc
+           JOIN bonos b ON b.id = bc.bono_id AND b.fm_id IS NOT NULL
+      LEFT JOIN fm_lineas l ON l.fichaje_id = bc.fichaje_id AND l.bono_id = bc.bono_id
+          WHERE bc.fichaje_id = :f
+          UNION ALL
+         SELECT 0, numero, minutos, estado, fm_registro, tipo_actuacion, ultima_linea FROM fm_lineas WHERE fichaje_id = :f2 AND bono_id = 0
+          ORDER BY bono_id",
+        [':f' => $fichajeId, ':f2' => $fichajeId]
+    )->fetchAll();
+}
+
+/** Escribe en FileMaker las líneas que falten de un fichaje. Devuelve null si está todo o el motivo si no. */
+function anotarEnFm(int $fichajeId): ?string
+{
+    $f = query(
+        'SELECT f.*, u.nombre AS tecnico, u.fm_tecnico, p.nombre AS proyecto FROM fichajes f
+           JOIN usuarios u ON u.id = f.usuario_id LEFT JOIN proyectos p ON p.id = f.proyecto_id WHERE f.id = :f',
+        [':f' => $fichajeId]
+    )->fetch();
+    if (!$f || !fmEscribe() || $f['fin'] === null || !in_array($f['tipo'], ['bono', 'tarifa_plana'], true)) {
+        return null;
+    }
+    if (!$f['fm_tecnico']) {
+        return "Falta el id de técnico de {$f['tecnico']} en FileMaker. Un administrador puede indicarlo en su ficha de usuario.";
+    }
+    $cid = (int) $f['cliente_id'];
+    $error = fmConBloqueo($cid, function () use ($fichajeId, $f): ?string {
+        $abiertos = [];
+        try {
+            foreach (lineasFm($fichajeId) as $l) {
+                if ($l['estado'] === 'hecha') {
+                    continue;
+                }
+                $destino = $l['bono_id'] ? 'bono' : 'tarifa';
+                if (!$l['fm_registro']) {
+                    return 'Elige en qué tarifa plana se anota.';
+                }
+                // Lo que se intentó escribir no cambia aunque el fichaje se haya tocado después
+                $minutos = $l['bono_id'] || $l['estado'] === 'enviando' ? (int) $l['minutos']
+                    : intdiv(segundosFacturables(strtotime($f['fin']) - strtotime($f['inicio'])), 60);
+                $clave = [':f' => $fichajeId, ':b' => $l['bono_id']];
+                try {
+                    fmEscribirLinea($abiertos[$destino] ??= fmAbrir(FM_DESTINOS[$destino]['archivo']), $destino, (int) $l['fm_registro'], [
+                        'fecha'       => substr($f['inicio'], 0, 10),
+                        'horas'       => $minutos / 60,
+                        'tecnico'     => $f['fm_tecnico'],
+                        'descripcion' => trim(implode("\n", array_filter([$f['proyecto'], $f['descripcion']]))) ?: 'Asistencia técnica',
+                        'tipo'        => $l['tipo_actuacion'],
+                    ], $l['estado'] === 'enviando' ? (int) $l['ultima_linea'] : null, fn (int $ultima) => query(
+                        "INSERT INTO fm_lineas (fichaje_id, bono_id, fm_registro, numero, minutos, ultima_linea, estado) VALUES (:f, :b, :r, :n, :m, :u, 'enviando')
+                         ON DUPLICATE KEY UPDATE minutos = VALUES(minutos), ultima_linea = VALUES(ultima_linea), estado = 'enviando'",
+                        $clave + [':r' => $l['fm_registro'], ':n' => $l['numero'], ':m' => $minutos, ':u' => $ultima]
+                    ));
+                } catch (FileMakerError $ex) {
+                    // Rechazada por FileMaker al enviarla: seguro que no está. Si falla al leer, el estado anterior sigue valiendo
+                    if ($ex->getCode() !== 0) {
+                        query("UPDATE fm_lineas SET estado = 'pendiente' WHERE fichaje_id = :f AND bono_id = :b", $clave);
+                    }
+                    throw $ex;
+                }
+                query("UPDATE fm_lineas SET estado = 'hecha' WHERE fichaje_id = :f AND bono_id = :b", $clave);
+                query('UPDATE bono_consumos SET anotado = 1 WHERE fichaje_id = :f AND bono_id = :b', $clave);
+            }
+            return null;
+        } catch (FileMakerError $ex) {
+            return fmTextoError($ex);
+        } finally {
+            fmCerrar($abiertos);
+        }
+    });
+    if ($f['tipo'] === 'bono') {
+        sincronizarBonos($cid, true);
+    }
+    return $error;
+}
+
+/** Cierra sesiones. Si falla, caducan solas. */
+function fmCerrar(array $abiertos): void
+{
+    foreach ($abiertos as $fm) {
+        try {
+            $fm->cerrar();
+        } catch (FileMakerError) {
+        }
+    }
+}
+
+/** Horas de un bono nuevo: las mismas que el que se acaba o, si no hay, que el último del cliente. */
+function horasBonoNuevo(int $clienteId, int $fichajeId = 0): int
+{
+    $c = $fichajeId ? consumosDeFichaje($fichajeId) : [];
+    $min = $c ? bono((int) end($c)['bono_id'])['minutos'] : query(
+        'SELECT minutos FROM bonos b WHERE cliente_id = :c AND ' . sqlBonoValido('b') . ' ORDER BY fecha DESC, id DESC LIMIT 1',
+        [':c' => $clienteId]
+    )->fetchColumn();
+    if (!$min && fmEscribe()) {
+        try {
+            $fmId = fmIdCliente($clienteId);
+            $filas = $fmId === null ? [] : fmBuscar('bonos', 'BonosDeClientes', ['id_Cliente' => "==$fmId"]);
+            usort($filas, fn ($a, $b) => (int) $b['fieldData']['numeroBono'] <=> (int) $a['fieldData']['numeroBono']);
+            $min = (FileMaker::numero($filas[0]['fieldData']['LimiteHorasBono'] ?? '') ?? 0) * 60;
+        } catch (FileMakerError) {      // sin conexión tampoco se puede crear: el valor solo se enseña
+        }
+    }
+    return (int) round(($min ?: BONO_HORAS * 60) / 60);
+}
+
+/** Crea en FileMaker un bono y su albarán. Devuelve null si ha ido bien o el motivo si no. */
+function crearBonoFm(int $clienteId, int $horas, string $tecnico): ?string
+{
+    if (!in_array($horas, FM_LIMITES, true)) {
+        return "No hay producto para un bono de $horas h. Créalo en FileMaker.";
+    }
+    return fmConBloqueo($clienteId, function () use ($clienteId, $horas, $tecnico): ?string {
+        $bonos = null;
+        try {
+            $fmId = fmIdCliente($clienteId);
+            if ($fmId === null) {
+                return 'Este cliente no está vinculado con FileMaker.';
+            }
+            $bonos = fmAbrir('bonos');
+            query('UPDATE clientes SET fm_bono_pedido = 1 WHERE id = :c', [':c' => $clienteId]);
+            try {
+                $nuevo = fmCrearBono($bonos, $fmId, $horas);
+            } catch (FileMakerError $ex) {
+                if ($ex->getCode() !== 0) {
+                    query('UPDATE clientes SET fm_bono_pedido = 0 WHERE id = :c', [':c' => $clienteId]);
+                }
+                throw $ex;
+            }
+        } catch (FileMakerError $ex) {
+            return fmTextoError($ex);
+        } finally {
+            fmCerrar(array_filter([$bonos]));
+        }
+        if ($aviso = sincronizarBonos($clienteId, true)) {
+            return $aviso;
+        }
+        query('UPDATE bonos SET fm_completar = 1 WHERE fm_id = :f AND fm_albaran IS NULL', [':f' => $nuevo]);
+        return null;
+    }) ?? completarBonosFm($clienteId, $tecnico);
+}
+
+/** Tras leer los bonos de un cliente: si se pidió uno y se cortó la conexión, es el que ha aparecido nuevo y sin albarán. */
+function reconocerBonoPedido(int $clienteId): void
+{
+    if (query('SELECT fm_bono_pedido FROM clientes WHERE id = :c', [':c' => $clienteId])->fetchColumn()) {
+        query('UPDATE bonos SET fm_completar = 1 WHERE cliente_id = :c AND activo = 1 AND fm_id IS NOT NULL AND fm_albaran IS NULL
+                  AND minutos_previos = 0 AND fecha >= CURDATE() - INTERVAL 1 DAY ORDER BY fm_id DESC LIMIT 1', [':c' => $clienteId]);
+        query('UPDATE clientes SET fm_bono_pedido = 0 WHERE id = :c', [':c' => $clienteId]);
+    }
+}
+
+/** Pone su albarán a los bonos creados desde la app que aún no lo tengan. Devuelve null o el motivo. */
+function completarBonosFm(int $clienteId, string $tecnico): ?string
+{
+    return fmConBloqueo($clienteId, function () use ($clienteId, $tecnico): ?string {
+        $faltan = query('SELECT id, fm_id, codigo, minutos FROM bonos WHERE cliente_id = :c AND fm_completar = 1 ORDER BY id', [':c' => $clienteId])->fetchAll();
+        $abiertos = [];
+        try {
+            foreach ($faltan as $b) {
+                $abiertos = $abiertos ?: [fmAbrir('bonos'), fmAbrir('albaran')];
+                $a = fmCrearAlbaran($abiertos[0], $abiertos[1], (int) $b['fm_id'], $tecnico);
+                query('UPDATE bonos SET fm_completar = 0, fm_albaran = :a WHERE id = :b', [':a' => (string) $a['id'], ':b' => $b['id']]);
+                $total = FileMaker::numero($a['Importe_TOTAL']) ?? 0;
+                $creado = "Se ha creado el bono {$b['codigo']} de " . horasMin($b['minutos']) . " con el albarán {$a['id']}";
+                if ((int) $b['minutos'] !== FM_HORAS_TARIFA * 60) {
+                    flash('warning', "$creado. Hay que ajustar su precio en FileMaker según el acuerdo con el cliente.");
+                } elseif ($total <= 0) {
+                    flash('danger', "$creado, pero el importe ha quedado a 0. Corrígelo en FileMaker antes de facturarlo.");
+                } else {
+                    flash('success', "$creado (" . dinero($total) . ').');
+                }
+            }
+            return null;
+        } catch (FileMakerError $ex) {
+            return 'El bono está creado, pero falta su albarán. ' . fmTextoError($ex);
+        } finally {
+            fmCerrar($abiertos);
+        }
+    });
+}

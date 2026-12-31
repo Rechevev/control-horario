@@ -254,19 +254,21 @@ function consumosDeFichaje(int $fichajeId): array
  *  - $decision 'nuevo':  crea los bonos que falten, con albarán.
  *  - $decision 'aparte': lo que no quepa se facturará aparte.
  * Con FileMaker activo, antes se leen de allí los bonos; si no se puede, no se descuenta
- * nada nuevo, y los bonos que falten hay que crearlos allí.
+ * nada nuevo, y los bonos que falten se crean allí (crearBonoFm).
+ * $preferido: bono del que gastar primero, si el cliente tiene varios.
  */
-function repartirEnBonos(int $fichajeId, string $decision = '', ?float $importeBono = null): int
+function repartirEnBonos(int $fichajeId, string $decision = '', ?float $importeBono = null, int $preferido = 0): int
 {
     if (fichajeAnotado($fichajeId)) {
         return 0;
     }
+    prepararLineaTarifa($fichajeId);
     $leido = true;
     if (fmActivo()) {
         $previo = query("SELECT cliente_id FROM fichajes WHERE id = :f AND tipo = 'bono' AND fin IS NOT NULL", [':f' => $fichajeId])->fetchColumn();
         $leido = !$previo || sincronizarBonos((int) $previo) === null;
     }
-    return enTransaccion(function () use ($fichajeId, $decision, $importeBono, $leido): int {
+    return enTransaccion(function () use ($fichajeId, $decision, $importeBono, $leido, $preferido): int {
         // Bloquear al cliente evita que dos técnicos gasten a la vez las mismas horas
         query('SELECT c.id FROM clientes c JOIN fichajes f ON f.cliente_id = c.id WHERE f.id = :f FOR UPDATE', [':f' => $fichajeId]);
         $f = query('SELECT * FROM fichajes WHERE id = :f FOR UPDATE', [':f' => $fichajeId])->fetch();
@@ -274,6 +276,9 @@ function repartirEnBonos(int $fichajeId, string $decision = '', ?float $importeB
         $necesita = $f['tipo'] === 'bono' && $f['fin'] !== null
             ? intdiv(segundosFacturables(strtotime($f['fin']) - strtotime($f['inicio'])), 60) : 0;
 
+        if ($preferido && $leido) {        // se vuelve a repartir desde cero, empezando por ese
+            query('DELETE FROM bono_consumos WHERE fichaje_id = :f AND anotado = 0', [':f' => $fichajeId]);
+        }
         $tiene = 0;
         $consumos = [];
         foreach (consumosDeFichaje($fichajeId) as $c) {
@@ -312,7 +317,7 @@ function repartirEnBonos(int $fichajeId, string $decision = '', ?float $importeB
 
         $decidido = $f['facturado'] || ($f['exceso_aparte'] && $decision === '');
         if (!$decidido && $leido) {
-            $tiene += consumirDeBonos($fichajeId, $cid, $necesita - $tiene);
+            $tiene += consumirDeBonos($fichajeId, $cid, $necesita - $tiene, $preferido);
             while ($decision === 'nuevo' && !fmActivo() && $tiene < $necesita) {
                 crearBono($cid, date('Y-m-d'), $importeBono);
                 $tiene += consumirDeBonos($fichajeId, $cid, $necesita - $tiene);
@@ -325,11 +330,13 @@ function repartirEnBonos(int $fichajeId, string $decision = '', ?float $importeB
     });
 }
 
-/** Descuenta hasta $minutos de los bonos con saldo, del más antiguo al más reciente. */
-function consumirDeBonos(int $fichajeId, int $clienteId, int $minutos): int
+/** Descuenta hasta $minutos de los bonos con saldo: primero $preferido y luego del más antiguo al más reciente. */
+function consumirDeBonos(int $fichajeId, int $clienteId, int $minutos, int $preferido = 0): int
 {
     $hecho = 0;
-    foreach (bonosConSaldo($clienteId) as $b) {
+    $bonos = bonosConSaldo($clienteId);
+    usort($bonos, fn ($a, $b) => ((int) $b['id'] === $preferido) <=> ((int) $a['id'] === $preferido));    // estable: conserva el orden del resto
+    foreach ($bonos as $b) {
         $m = min($minutos - $hecho, saldoBono($b));
         if ($m <= 0) {
             break;
@@ -346,10 +353,11 @@ function consumirDeBonos(int $fichajeId, int $clienteId, int $minutos): int
 
 /**
  * Qué pasaría al cobrar este fichaje con bono, sin guardar nada:
- * ['necesita', 'cubierto', 'falta', 'nuevos' (bonos a crear), 'reparto' => [['codigo', 'minutos', 'saldo']]]
+ * ['necesita', 'cubierto', 'falta', 'nuevos' (bonos a crear), 'horas' (de cada uno), 'reparto' => [['codigo', 'minutos', 'saldo']]]
  */
 function previsionBono(array $f): array
 {
+    $horas = fmEscribe() ? horasBonoNuevo((int) $f['cliente_id'], (int) $f['id']) : BONO_HORAS;
     $necesita = intdiv(segundosFacturables(strtotime($f['fin']) - strtotime($f['inicio'])), 60);
     $reparto = [];
     foreach (consumosDeFichaje((int) $f['id']) as $c) {
@@ -369,7 +377,8 @@ function previsionBono(array $f): array
         'necesita' => $necesita,
         'cubierto' => $cubierto,
         'falta'    => $falta,
-        'nuevos'   => (int) ceil($falta / (BONO_HORAS * 60)),
+        'nuevos'   => (int) ceil($falta / ($horas * 60)),
+        'horas'    => $horas,
         'reparto'  => array_values(array_filter($reparto, fn ($r) => $r['minutos'] > 0)),
     ];
 }

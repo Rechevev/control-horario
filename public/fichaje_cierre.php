@@ -41,6 +41,10 @@ $bonosLibres = $escribe ? bonosConSaldo($cid) : [];
 $tarifaId = $tarifas[0]['registro'] ?? 0;
 $actuacion = FM_ACTUACIONES[0];
 $bonoId = 0;
+// La intervención es de quien la fichó; su id de FileMaker solo se pregunta la primera vez
+$dueno = (int) $f['usuario_id'];
+$tecnico = $escribe ? fmTecnico($dueno) : null;
+$pedirTecnico = $escribe && $tecnico === null;
 $errores = [];
 $tipo = $f['tipo'];
 $decision = $f['exceso_aparte'] ? 'aparte' : '';
@@ -73,12 +77,18 @@ if (isPost()) {
     $tarifaId = intParam($_POST, 'tarifa') ?? $tarifaId;
     $actuacion = in_array(input('actuacion'), FM_ACTUACIONES, true) ? input('actuacion') : $actuacion;
     $bonoId = in_array(intParam($_POST, 'bono'), array_map(fn ($b) => (int) $b['id'], $bonosLibres), true) ? intParam($_POST, 'bono') : 0;
-    $tecnico = $escribe ? query('SELECT fm_tecnico FROM usuarios WHERE id = :u', [':u' => $f['usuario_id']])->fetchColumn() : null;
     $elegida = array_values(array_filter($tarifas, fn ($t) => $t['registro'] === $tarifaId))[0] ?? null;
     if ($escribe && in_array($tipo, ['bono', 'tarifa_plana'], true) && !$errores) {
-        if (!$tecnico) {
-            $errores['tipo'] = 'Falta el id de técnico de FileMaker en la ficha de usuario. Lo indica un administrador.';
-        } elseif ($tipo === 'tarifa_plana' && !$elegida) {
+        if ($pedirTecnico) {
+            $tecnico = mb_strtoupper(input('fm_tecnico'));
+            if ($err = $tecnico === '' ? 'Indica el id de técnico, por ejemplo E4.' : validarTecnico($tecnico, $dueno)) {
+                $errores['tecnico'] = $err;
+            } else {
+                query('UPDATE usuarios SET fm_tecnico = :t WHERE id = :u', [':t' => $tecnico, ':u' => $dueno]);
+                $pedirTecnico = false;
+            }
+        }
+        if ($tipo === 'tarifa_plana' && !$elegida) {
             $errores['tipo'] = $avisoFm !== null || str_contains($tarifa, 'No se ha podido')
                 ? 'No se puede anotar en la tarifa plana sin leerla antes. El tiempo ya está guardado: puedes cerrarla más tarde.'
                 : 'No tiene ninguna tarifa plana abierta en FileMaker. Elige otro tipo o ábrela allí.';
@@ -202,6 +212,16 @@ require __DIR__ . '/../templates/header.php';
       <?php if (isset($errores['tipo'])): ?><small class="error"><?= e($errores['tipo']) ?></small><?php endif; ?>
     </fieldset>
 
+    <?php if ($pedirTecnico): ?>
+    <fieldset class="panel-campo ancho" data-panel="tarifa_plana bono">
+      <div class="field">
+        <label for="fm_tecnico"><?= $dueno === currentUserId() ? 'Tu id de técnico' : 'Id de técnico de ' . e(userOptions(false)[$dueno] ?? '') ?> en FileMaker</label>
+        <input id="fm_tecnico" name="fm_tecnico" value="<?= e((string) $tecnico) ?>" maxlength="5" placeholder="Sin indicar" required autocomplete="off">
+        <small class="hint">Por ejemplo, E4. Solo se pregunta esta vez: queda guardado para las siguientes intervenciones.</small>
+        <?php if (isset($errores['tecnico'])): ?><small class="error"><?= e($errores['tecnico']) ?></small><?php endif; ?>
+      </div>
+    </fieldset>
+    <?php endif; ?>
     <?php if ($escribe): ?>
     <fieldset class="panel-campo ancho" data-panel="tarifa_plana">
       <?php if (count($tarifas) > 1): ?>

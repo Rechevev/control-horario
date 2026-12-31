@@ -4,16 +4,25 @@ $usuario = requireLogin();
 
 $errores = [];
 $nombre  = $usuario['nombre'];
+$tecnico = fmActivo() ? (string) fmTecnico((int) $usuario['id']) : '';
 
 if (isPost()) {
     $accion = input('accion');
 
     if ($accion === 'datos') {
         $nombre = input('nombre');
+        $tecnico = fmActivo() ? mb_strtoupper(input('fm_tecnico')) : '';
         if ($nombre === '' || mb_strlen($nombre) > 100) {
             $errores['nombre'] = 'Indica un nombre (máx. 100 caracteres).';
-        } else {
+        }
+        if ($err = validarTecnico($tecnico, (int) $usuario['id'])) {
+            $errores['fm_tecnico'] = $err;
+        }
+        if (!$errores) {
             query('UPDATE usuarios SET nombre = :n WHERE id = :id', [':n' => $nombre, ':id' => $usuario['id']]);
+            if (fmActivo()) {
+                query('UPDATE usuarios SET fm_tecnico = :t WHERE id = :id', [':t' => $tecnico ?: null, ':id' => $usuario['id']]);
+            }
             flash('success', 'Datos actualizados.');
             redirect('perfil.php');
         }
@@ -56,6 +65,14 @@ require __DIR__ . '/../templates/header.php';
         <input id="nombre" name="nombre" value="<?= e($nombre) ?>" maxlength="100" required>
         <?php if (isset($errores['nombre'])): ?><small class="error"><?= e($errores['nombre']) ?></small><?php endif; ?>
       </div>
+      <?php if (fmActivo()): ?>
+      <div class="field">
+        <label for="fm_tecnico">Tu id de técnico en FileMaker</label>
+        <input id="fm_tecnico" name="fm_tecnico" value="<?= e($tecnico) ?>" maxlength="5" placeholder="Sin indicar" autocomplete="off">
+        <small class="hint">Por ejemplo, E4. Tus horas se anotan en FileMaker con él.</small>
+        <?php if (isset($errores['fm_tecnico'])): ?><small class="error"><?= e($errores['fm_tecnico']) ?></small><?php endif; ?>
+      </div>
+      <?php endif; ?>
       <div class="field">
         <label>Email</label>
         <input value="<?= e($usuario['email']) ?>" disabled>

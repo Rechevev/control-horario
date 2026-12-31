@@ -32,8 +32,8 @@ if (isPost() && input('accion') === 'anotar' && fmActivo()) {
 
 // Bono creado desde la app al que le falta el albarán (se cortó la conexión)
 if (isPost() && input('accion') === 'completar' && fmEscribe()) {
-    $t = (string) query('SELECT fm_tecnico FROM usuarios WHERE id = :u', [':u' => currentUserId()])->fetchColumn();
-    $aviso = $t !== '' ? completarBonosFm((int) $b['cliente_id'], $t) : 'Falta tu id de técnico de FileMaker en tu ficha de usuario.';
+    $t = fmTecnico(currentUserId());
+    $aviso = $t !== null ? completarBonosFm((int) $b['cliente_id'], $t) : 'Falta tu id de técnico de FileMaker. Ponlo en Mi perfil.';
     $aviso && flash('warning', $aviso);
     redirect("bono.php?id=$id");
 }

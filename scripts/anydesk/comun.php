@@ -31,9 +31,9 @@ function horaLocal(string $utc): string
 }
 
 /** Como db(), pero lanza la excepción en vez de terminar el programa. */
-function conectarBD(): PDO
+function conectarBD(string $base = DB_NAME): PDO
 {
-    $pdo = new PDO(sprintf('mysql:host=%s;port=%d;dbname=%s;charset=utf8mb4', DB_HOST, DB_PORT, DB_NAME), DB_USER, DB_PASS, [
+    $pdo = new PDO(sprintf('mysql:host=%s;port=%d;dbname=%s;charset=utf8mb4', DB_HOST, DB_PORT, $base), DB_USER, DB_PASS, [
         PDO::ATTR_ERRMODE            => PDO::ERRMODE_EXCEPTION,
         PDO::ATTR_DEFAULT_FETCH_MODE => PDO::FETCH_ASSOC,
         PDO::ATTR_EMULATE_PREPARES   => false,
@@ -48,6 +48,15 @@ function ejecutar(string ...$cmd): int
 {
     $p = @proc_open($cmd, [['file', '/dev/null', 'r'], STDOUT, ['file', '/dev/null', 'w']], $tubos);
     return is_resource($p) ? proc_close($p) : 127;
+}
+
+/** Reinicia el vigilante, si está instalado, para que lea la configuración actual. */
+function reiniciarVigilante(): bool
+{
+    if (PHP_OS_FAMILY !== 'Darwin' || !is_file(getenv('HOME') . '/Library/LaunchAgents/' . ETIQUETA_AGENTE . '.plist')) {
+        return false;
+    }
+    return ejecutar('launchctl', 'kickstart', '-k', 'gui/' . trim((string) shell_exec('id -u')) . '/' . ETIQUETA_AGENTE) === 0;
 }
 
 function abrirNavegador(string $url): void

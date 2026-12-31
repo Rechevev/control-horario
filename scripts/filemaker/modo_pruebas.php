@@ -7,6 +7,8 @@
  *   php scripts/filemaker/modo_pruebas.php activar --nueva  (borra la copia de MySQL y la hace otra vez)
  *   php scripts/filemaker/modo_pruebas.php desactivar
  *
+ * Los id de técnico de los usuarios se conservan al entrar y al salir, y el vigilante de AnyDesk
+ * se reinicia para que apunte las conexiones donde mira la web.
  * La configuración real se guarda mientras tanto en config/config.real.php (no se sube a git).
  */
 declare(strict_types=1);
@@ -21,6 +23,23 @@ if (!is_file($config) || !in_array($orden, ['activar', 'desactivar'], true)) {
     exit(is_file($config) ? "Uso: php scripts/filemaker/modo_pruebas.php activar | desactivar\n" : "Falta config/config.php.\n");
 }
 
+require $config;                                         // al desactivar, DB_NAME es la copia
+require __DIR__ . '/../../includes/filemaker.php';
+require __DIR__ . '/../anydesk/comun.php';
+
+/** Copia los id de técnico que falten en los usuarios de $a. */
+function copiarTecnicos(string $de, string $a): void
+{
+    $id = fn (string $n) => '`' . str_replace('`', '``', $n) . '`';
+    conectarBD($a)->exec('UPDATE usuarios u JOIN ' . $id($de) . '.usuarios o ON o.id = u.id AND o.email = u.email
+                             SET u.fm_tecnico = o.fm_tecnico WHERE u.fm_tecnico IS NULL AND o.fm_tecnico IS NOT NULL');
+}
+
+function avisarVigilante(): void
+{
+    echo reiniciarVigilante() ? "Vigilante de AnyDesk reiniciado.\n" : '';
+}
+
 if ($orden === 'desactivar') {
     if (!is_file($real)) {
         exit("El modo de pruebas no está activado.\n");
@@ -29,14 +48,19 @@ if ($orden === 'desactivar') {
         exit("No se pudo escribir config/config.php. Tu configuración real está en config/config.real.php.\n");
     }
     unlink($real);
+    try {
+        copiarTecnicos(DB_NAME, preg_replace('/_pruebas$/', '', DB_NAME));
+    } catch (PDOException $ex) {
+        echo 'No se han podido conservar los id de técnico: ' . $ex->getMessage() . "\n";
+    }
+    avisarVigilante();
     exit("Modo de pruebas desactivado: la aplicación vuelve a tus datos reales y a tu configuración de antes.\n");
 }
 if (is_file($real)) {
-    exit("El modo de pruebas ya está activado. Para empezar de cero, desactívalo antes.\n");
+    avisarVigilante();
+    exit("El modo de pruebas ya estaba activado. Para empezar de cero, desactívalo antes.\n");
 }
 
-require $config;
-require __DIR__ . '/../../includes/filemaker.php';
 if (!FileMaker::configurado()) {
     exit("Faltan los datos de FileMaker en config/config.php.\n");
 }
@@ -73,6 +97,7 @@ try {
         }
         echo "Copia de la base de datos creada: $pruebas (" . count($tablas) . " tablas).\n";
     } else {
+        copiarTecnicos(DB_NAME, $pruebas);
         echo "Se usa la copia de la base de datos de la última vez: $pruebas.\n";
     }
 } catch (PDOException $ex) {
@@ -101,4 +126,5 @@ if ($codigo !== 0) {
     unlink($real);
     exit("No he sabido cambiar config/config.php y lo he dejado como estaba.\n");
 }
+avisarVigilante();
 echo "Modo de pruebas activado. Al terminar: php scripts/filemaker/modo_pruebas.php desactivar\n";

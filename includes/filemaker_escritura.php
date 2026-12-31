@@ -143,6 +143,22 @@ function fmEscribe(): bool
         && defined('FM_SUFIJO') && FM_SUFIJO === '_pruebas' && str_ends_with(DB_NAME, '_pruebas');
 }
 
+/** Id de FileMaker del técnico de un usuario, o null si aún no se ha indicado. */
+function fmTecnico(int $usuarioId): ?string
+{
+    return query('SELECT fm_tecnico FROM usuarios WHERE id = :u', [':u' => $usuarioId])->fetchColumn() ?: null;
+}
+
+/** Comprueba un id de técnico para un usuario (0 = nuevo). Devuelve el error o null. Vacío vale. */
+function validarTecnico(string $id, int $usuarioId): ?string
+{
+    if (!preg_match('/^(E\d{1,4})?$/', $id)) {
+        return 'Escribe el id tal como está en FileMaker, por ejemplo E4.';
+    }
+    $otro = $id === '' ? false : query('SELECT nombre FROM usuarios WHERE fm_tecnico = :t AND id <> :u LIMIT 1', [':t' => $id, ':u' => $usuarioId])->fetchColumn();
+    return $otro === false ? null : "El id $id ya es de $otro.";
+}
+
 /** Mensaje de un error al escribir. */
 function fmTextoError(FileMakerError $ex): string
 {
@@ -214,7 +230,7 @@ function anotarEnFm(int $fichajeId): ?string
         return null;
     }
     if (!$f['fm_tecnico']) {
-        return "Falta el id de técnico de {$f['tecnico']} en FileMaker. Un administrador puede indicarlo en su ficha de usuario.";
+        return "Falta el id de técnico de {$f['tecnico']} en FileMaker. Se indica en Mi perfil o en su ficha de usuario.";
     }
     $cid = (int) $f['cliente_id'];
     $error = fmConBloqueo($cid, function () use ($fichajeId, $f): ?string {

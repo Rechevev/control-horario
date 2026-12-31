@@ -39,8 +39,8 @@ if (isPost()) {
     } elseif (query('SELECT 1 FROM usuarios WHERE email = :e AND id <> :id', [':e' => $u['email'], ':id' => $id ?? 0])->fetchColumn()) {
         $errores['email'] = 'Ya existe un usuario con ese email.';
     }
-    if (!preg_match('/^(E\d{1,4})?$/', (string) $u['fm_tecnico'])) {
-        $errores['fm_tecnico'] = 'Escribe el id tal como está en FileMaker, por ejemplo E4.';
+    if ($err = validarTecnico((string) $u['fm_tecnico'], $id ?? 0)) {
+        $errores['fm_tecnico'] = $err;
     }
     if (!$editar || $pass !== '') {
         if ($err = validarPassword($pass, $rep)) {
@@ -118,8 +118,8 @@ require __DIR__ . '/../templates/header.php';
     <?php if (fmActivo()): ?>
     <div class="field">
       <label for="fm_tecnico">Id de técnico en FileMaker</label>
-      <input id="fm_tecnico" name="fm_tecnico" value="<?= e($u['fm_tecnico']) ?>" maxlength="5" placeholder="E4" autocomplete="off">
-      <small class="hint">Con él se firman las horas que la aplicación anota en los bonos y tarifas planas.</small>
+      <input id="fm_tecnico" name="fm_tecnico" value="<?= e($u['fm_tecnico']) ?>" maxlength="5" placeholder="Sin indicar" autocomplete="off">
+      <small class="hint">Por ejemplo, E4. Con él se firman las horas que la aplicación anota en los bonos y tarifas planas.</small>
       <?php if (isset($errores['fm_tecnico'])): ?><small class="error"><?= e($errores['fm_tecnico']) ?></small><?php endif; ?>
     </div>
     <?php endif; ?>

@@ -14,7 +14,13 @@ $activos = temporizadoresActivos($uid);
 $f = null;
 $cx = null;                                   // conexión de AnyDesk pendiente de cliente
 if (isset($_GET['conexion'])) {
-    $cx = conexionPropia(intParam($_GET, 'conexion')) ?? abort(404, 'La conexión no existe o no es tuya.');
+    $cx = conexionPropia(intParam($_GET, 'conexion'));
+    if (!$cx) {
+        // Página que quedó abierta de antes de entrar o salir del modo de pruebas, o de otro usuario
+        flash('warning', fmPruebas() ? 'Esa conexión de AnyDesk se apuntó en tus datos reales, no en la copia de pruebas. La tendrás en el temporizador al salir del modo de pruebas.'
+            : 'Esa conexión de AnyDesk no está entre las tuyas. Si la hiciste en el modo de pruebas, se quedó en la copia.');
+        redirect('temporizador.php');
+    }
     if ($cx['fichaje_id']) {
         redirect('temporizador.php?id=' . (int) $cx['fichaje_id']);
     }

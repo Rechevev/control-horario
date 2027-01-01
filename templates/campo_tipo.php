@@ -7,6 +7,7 @@
  *                        se detectan por el cliente. false: los cuatro tipos (corregir un fichaje).
  */
 $__texto = $cobroSel ? textoDestino($cobroSel) : '';
+$__gar = fmActivo() ? 'Va como parte a coste 0, aunque tenga bono o tarifa plana.' : '';
 $__tipos = $tipoAuto ? array_intersect_key(TIPOS_FICHAJE, ['facturable' => 1, 'garantia' => 1]) : TIPOS_FICHAJE;
 $__sel = $tipoAuto && $tipoSel !== 'garantia' ? 'facturable' : $tipoSel;
 ?>
@@ -17,5 +18,5 @@ $__sel = $tipoAuto && $tipoSel !== 'garantia' ? 'facturable' : $tipoSel;
       <option value="<?= e($__k) ?>" <?= $__sel === $__k ? 'selected' : '' ?>><?= e($__v) ?></option>
     <?php endforeach; ?>
   </select>
-  <small class="hint" data-saldo <?= $__texto === '' || $tipoSel === 'garantia' ? 'hidden' : '' ?>><?= e($__texto) ?></small>
+  <small class="hint" data-saldo data-garantia="<?= e($__gar) ?>" <?= ($tipoSel === 'garantia' ? $__gar : $__texto) === '' ? 'hidden' : '' ?>><?= e($tipoSel === 'garantia' ? $__gar : $__texto) ?></small>
 </div>

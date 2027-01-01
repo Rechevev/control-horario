@@ -19,7 +19,7 @@ $dia = fechaParam('fecha', date('Y-m-d'));
 $params += [':d1' => $dia, ':d2' => date('Y-m-d', strtotime("$dia +1 day"))];
 
 $filas = query(
-    'SELECT f.id, f.inicio, f.fin, f.descripcion, f.coste_hora, f.facturado, f.actualizado_en, f.tipo, ' . sqlMinutosBono('f') . ' AS min_bono,
+    'SELECT f.id, f.inicio, f.fin, f.motivo, f.descripcion, f.coste_hora, f.facturado, f.actualizado_en, f.tipo, ' . sqlMinutosBono('f') . ' AS min_bono,
             c.nombre AS cliente, p.nombre AS proyecto, u.nombre AS usuario
      ' . SQL_FICHAJES_FROM . "
       WHERE $where AND f.fin IS NOT NULL AND f.inicio >= :d1 AND f.inicio < :d2
@@ -111,7 +111,7 @@ foreach ($filas as $r) {
     $r['segundos'] = $seg;
     $aFacturar = segundosAFacturar($r);
     $importe = importeAFacturar($r);
-    $desc = trim(($r['descripcion'] ?? '') . "\n\n"
+    $desc = trim(($r['motivo'] ? "Motivo: {$r['motivo']}\n\n" : '') . ($r['descripcion'] ?? '') . "\n\n"
         . 'Duración: ' . duracion($seg) . ' · se contabilizan ' . horasMin(segundosFacturables($seg) / 60)
         . "\nTipo: " . TIPOS_FICHAJE[$r['tipo']]
         . ($r['min_bono'] > 0 ? ' (' . horasMin($r['min_bono']) . ' de bono)' : '')

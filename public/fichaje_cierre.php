@@ -60,12 +60,22 @@ if ($fm && $tipo !== 'garantia' && !$f['facturado'] && ($_GET['tipo'] ?? '') !==
 $decision = $f['exceso_aparte'] ? 'aparte' : '';
 $importeTxt = decimalInput(importeUltimoBono($cid));
 $costeTxt = decimalInput($f['coste_hora']);
+$motivo = (string) $f['motivo'];
+$trabajo = (string) $f['descripcion'];
 
 if (isPost()) {
     $tipo = input('tipo');
     $decision = in_array(input('decision'), ['nuevo', 'aparte'], true) ? input('decision') : '';
     $importeTxt = input('importe_bono', $importeTxt);
     $costeTxt = input('coste_hora', $costeTxt);
+    $motivo = input('motivo');
+    $trabajo = input('descripcion');
+    if (mb_strlen($motivo) > 500) {
+        $errores['motivo'] = 'El motivo es demasiado largo (500 caracteres como mucho).';
+    }
+    if ($trabajo === '' || mb_strlen($trabajo) > 20000) {
+        $errores['trabajo'] = $trabajo === '' ? 'Indica el trabajo efectuado.' : 'El texto es demasiado largo.';
+    }
     $importe = parseDecimal($importeTxt);
     $coste = parseDecimal($costeTxt);
     if (!isset(TIPOS_FICHAJE[$tipo])) {
@@ -106,9 +116,9 @@ if (isPost()) {
         query(
             "UPDATE fichajes
                 SET exceso_aparte = IF(tipo = :t0, exceso_aparte, 0), facturado = :fa,
-                    facturado_en = IF(:fa2 = 1, facturado_en, NULL), tipo = :t, coste_hora = :ch
+                    facturado_en = IF(:fa2 = 1, facturado_en, NULL), tipo = :t, coste_hora = :ch, motivo = :mo, descripcion = :d
               WHERE id = :id $guard",
-            [':t0' => $tipo, ':t' => $tipo, ':ch' => $coste, ':id' => $id,
+            [':t0' => $tipo, ':t' => $tipo, ':ch' => $coste, ':mo' => $motivo ?: null, ':d' => $trabajo, ':id' => $id,
              ':fa' => $fa = facturadoSegunTipo($tipo, (bool) $f['facturado'], $f), ':fa2' => $fa] + $gp
         );
         $ultimo = (int) query('SELECT COALESCE(MAX(id), 0) FROM bonos')->fetchColumn();
@@ -179,7 +189,7 @@ $acabado = $fm && !$cobro['bonos'] && !$cobro['tarifa']
 $explica = [
     'facturable'   => $fm && !$cobro['bonos'] && !$cobro['tarifa'] && $avisoFm === null && !$avisoTarifa
                       ? 'No tiene bono ni tarifa plana: va como parte y queda pendiente de facturar.' : 'Queda pendiente de facturar.',
-    'garantia'     => 'Cuenta como tiempo trabajado, sin coste para el cliente.',
+    'garantia'     => $fm ? 'Va como parte a coste 0. No gasta horas de bono ni de tarifa plana.' : 'Cuenta como tiempo trabajado, sin coste para el cliente.',
     'tarifa_plana' => $tarifa,
     'bono'         => $habia > 0 ? 'Tenía ' . horasMin($habia) . ' antes de esta intervención.'
                       : ($cobro['bonos'] ? 'Su bono está agotado.' : ($acabado ? "Su último bono, el $acabado, está acabado." . ($escribe ? ' Se puede crear otro.' : '') : ($fm ? 'No tiene ningún bono abierto en FileMaker.' : 'Este cliente todavía no tiene ningún bono.'))),
@@ -221,6 +231,16 @@ require __DIR__ . '/../templates/header.php';
   <?php if ($avisoTarifa): ?><div class="alert alert-warning">No se ha podido leer la tarifa plana de FileMaker. Comprueba la conexión antes de confirmar.</div><?php endif; ?>
   <form method="post" class="form cierre-form" id="cierre-form">
     <?= csrfField() ?>
+    <div class="field">
+      <label for="motivo">Motivo de la intervención</label>
+      <textarea id="motivo" name="motivo" rows="2" maxlength="500"><?= e($motivo) ?></textarea>
+      <?php if (isset($errores['motivo'])): ?><small class="error"><?= e($errores['motivo']) ?></small><?php endif; ?>
+    </div>
+    <div class="field">
+      <label for="descripcion">Trabajo efectuado</label>
+      <textarea id="descripcion" name="descripcion" rows="5" required <?= $trabajo === '' ? 'autofocus' : '' ?> placeholder="Describe lo que se ha hecho…"><?= e($trabajo) ?></textarea>
+      <?php if (isset($errores['trabajo'])): ?><small class="error"><?= e($errores['trabajo']) ?></small><?php endif; ?>
+    </div>
     <fieldset>
       <legend>¿Cómo se cobra esta intervención?</legend>
       <?php if ($dobles): ?><p class="hint">Este cliente tiene bono y tarifa plana. Elige dónde se anota.</p><?php endif; ?>
@@ -310,7 +330,7 @@ require __DIR__ . '/../templates/header.php';
 
     <div class="form-actions">
       <a href="fichaje_form.php?id=<?= $id ?>" class="btn btn-ghost"><?= icon('edit') ?> Corregir horas</a>
-      <button class="btn btn-primary" <?= $preguntar && $tipo === 'bono' ? '' : 'autofocus' ?>><?= icon('check') ?> Confirmar</button>
+      <button class="btn btn-primary" <?= $trabajo === '' || ($preguntar && $tipo === 'bono') ? '' : 'autofocus' ?>><?= icon('check') ?> Confirmar</button>
     </div>
   </form>
 </section>

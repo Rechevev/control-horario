@@ -281,8 +281,8 @@ function filtrosFichajes(): array
     }
     if ($filtros['q'] !== '') {
         $like = '%' . addcslashes($filtros['q'], '%_\\') . '%';
-        $where .= ' AND (c.nombre LIKE :q1 OR p.nombre LIKE :q2 OR f.descripcion LIKE :q3)';
-        $params += [':q1' => $like, ':q2' => $like, ':q3' => $like];
+        $where .= ' AND (c.nombre LIKE :q1 OR p.nombre LIKE :q2 OR f.descripcion LIKE :q3 OR f.motivo LIKE :q4)';
+        $params += [':q1' => $like, ':q2' => $like, ':q3' => $like, ':q4' => $like];
     }
     return [$where, $params, $filtros];
 }

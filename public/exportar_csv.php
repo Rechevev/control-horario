@@ -10,7 +10,7 @@ requireLogin();
 $seg = sqlSegundos('f');
 
 $filas = query(
-    "SELECT f.id, f.inicio, f.fin, f.descripcion, f.coste_hora, f.facturado, f.facturado_en, f.tipo, " . sqlMinutosBono('f') . " AS min_bono,
+    "SELECT f.id, f.inicio, f.fin, f.motivo, f.descripcion, f.coste_hora, f.facturado, f.facturado_en, f.tipo, " . sqlMinutosBono('f') . " AS min_bono,
             c.nombre AS cliente, c.nif, p.nombre AS proyecto, u.nombre AS usuario, $seg AS segundos
      " . SQL_FICHAJES_FROM . " WHERE $where ORDER BY f.inicio",
     $params
@@ -24,7 +24,7 @@ header('Cache-Control: no-store');
 $out = fopen('php://output', 'w');
 fwrite($out, "\xEF\xBB\xBF");   // BOM para que Excel detecte UTF-8
 $fila = fn (array $c) => fputcsv($out, $c, ';', '"', '');
-$fila(['ID', 'Usuario', 'Cliente', 'NIF', 'Proyecto', 'Fecha', 'Inicio', 'Fin', 'Horas reales', 'Duración', 'Horas facturables', 'Coste/hora', 'Importe', 'Facturado', 'Fecha factura', 'Trabajo realizado', 'Tipo', 'Horas de bono', 'Horas a facturar', 'Bonos']);
+$fila(['ID', 'Usuario', 'Cliente', 'NIF', 'Proyecto', 'Fecha', 'Inicio', 'Fin', 'Horas reales', 'Duración', 'Horas facturables', 'Coste/hora', 'Importe', 'Facturado', 'Fecha factura', 'Trabajo efectuado', 'Tipo', 'Horas de bono', 'Horas a facturar', 'Bonos', 'Motivo']);
 foreach ($filas as $r) {
     $importe = importeAFacturar($r);
     $fila([
@@ -37,6 +37,7 @@ foreach ($filas as $r) {
         $r['descripcion'],
         TIPOS_FICHAJE[$r['tipo']], horasDecimal($r['min_bono'] * 60), horasDecimal(segundosAFacturar($r)),
         $r['min_bono'] > 0 ? implode(' + ', array_column(consumosDeFichaje((int) $r['id']), 'codigo')) : '',
+        $r['motivo'],
     ]);
 }
 fclose($out);

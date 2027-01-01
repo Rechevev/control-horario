@@ -47,6 +47,7 @@ if ($enMarcha) {
         'proyecto_id'     => $pro['id'] ?? '',
         'proyecto_nombre' => $pro['nombre'] ?? '',
         'coste_hora'      => decimalInput($f['coste_hora']),
+        'motivo'          => $f['motivo'] ?? '',
         'descripcion'     => $f['descripcion'] ?? '',
         'tipo'            => $f['tipo'],
         'facturado'       => (bool) $f['facturado'],
@@ -64,7 +65,7 @@ if ($enMarcha) {
         'proyecto_id'     => $prev['proyecto_id'] ?? '',
         'proyecto_nombre' => $prev['proyecto_nombre'] ?? '',
         'coste_hora'      => $prev['coste_hora'] ?? '',
-        'descripcion'     => $prev['descripcion'] ?? '',
+        'motivo'          => $prev['motivo'] ?? '',
         'tipo'            => isset(TIPOS_FICHAJE[$prev['tipo'] ?? '']) ? $prev['tipo'] : '',
         'facturado'       => isset($prev['facturado']),
     ];
@@ -174,6 +175,11 @@ require __DIR__ . '/../templates/header.php';
         </div>
       </div>
 
+      <div class="field">
+        <label for="motivo">Motivo de la intervención</label>
+        <textarea id="motivo" name="motivo" rows="2" maxlength="500" <?= $enMarcha ? '' : 'required' ?> <?= $habitual ? 'autofocus' : '' ?> placeholder="¿Qué pide o qué le pasa al cliente?"><?= e($form['motivo']) ?></textarea>
+      </div>
+
       <?php require __DIR__ . '/../templates/campo_tipo.php'; ?>
 
       <div class="grid-2">
@@ -193,10 +199,12 @@ require __DIR__ . '/../templates/header.php';
         </div>
       </div>
 
+      <?php if ($enMarcha): ?>
       <div class="field">
-        <label for="descripcion">Trabajo realizado</label>
-        <textarea id="descripcion" name="descripcion" rows="7" placeholder="Describe la asistencia realizada…"><?= e($form['descripcion']) ?></textarea>
+        <label for="descripcion">Trabajo efectuado <span class="muted">(se completa al cerrar)</span></label>
+        <textarea id="descripcion" name="descripcion" rows="6" placeholder="Puedes ir apuntándolo aquí…"><?= e($form['descripcion']) ?></textarea>
       </div>
+      <?php endif; ?>
 
       <div class="timer-actions">
         <span class="autosave muted" data-autosave-status></span>
@@ -205,7 +213,7 @@ require __DIR__ . '/../templates/header.php';
           <button class="btn btn-stop btn-lg" name="accion" value="detener"><?= icon('stop') ?> Detener</button>
         <?php elseif ($cx): ?>
           <button class="btn btn-ghost" form="form-conexion" name="accion" value="descartar_conexion"><?= icon('trash') ?> No fichar</button>
-          <button class="btn btn-start btn-lg" name="accion" value="iniciar" <?= $habitual ? 'autofocus' : '' ?>><?= icon('check') ?> Confirmar cliente</button>
+          <button class="btn btn-start btn-lg" name="accion" value="iniciar"><?= icon('check') ?> Confirmar cliente</button>
         <?php else: ?>
           <button class="btn btn-start btn-lg" name="accion" value="iniciar"><?= icon('play') ?> Iniciar</button>
         <?php endif; ?>

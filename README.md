@@ -51,7 +51,8 @@ control-horario/
 │   ├── migracion_002_anydesk.sql         ← conexiones de AnyDesk (la ejecuta instalar.php)
 │   ├── migracion_003_bonos.sql           ← tipos de intervención, bonos y albaranes
 │   ├── migracion_004_filemaker.sql       ← vínculo con FileMaker
-│   └── migracion_005_filemaker_escritura.sql ← lo que la app escribe en FileMaker
+│   ├── migracion_005_filemaker_escritura.sql ← lo que la app escribe en FileMaker
+│   └── migracion_006_motivo.sql              ← motivo de la intervención (obligatoria)
 └── scripts/
     ├── crear_admin.php
     ├── filemaker/explorar.php  ← comprueba la conexión y lista presentaciones y campos
@@ -94,6 +95,7 @@ Los importes se calculan con las **horas facturables** de cada fichaje: mínimo 
 | **Tarifa plana** | Igual, y aparece en los partes del mes del cliente (imprimibles). |
 | **Bono de horas** | Sus horas se descuentan del bono, con la misma regla de bloques de 30 min. |
 
+- **Motivo y trabajo:** el motivo se pide al empezar, junto al cliente, y el trabajo efectuado al cerrar. En el bono o la tarifa plana se anota el trabajo efectuado.
 - **Al fichar** solo se pregunta si es facturable o garantía. Lo facturable va al bono o a la tarifa plana del cliente; al elegirlo se mira en FileMaker qué tiene. Si no tiene nada, va como parte (facturable), y si tiene ambos, se elige al cerrar. Al detener se vuelve a mirar y se confirma; «Cobrarla de otra forma» permite una excepción.
 - **Sin FileMaker** manda el «Tipo habitual al fichar» de la ficha del cliente; en automático, bono si tiene alguno activo.
 - **Bono que se acaba:** las horas van siempre al último bono abierto del cliente. Si faltan, se pregunta: **crear un bono nuevo** con su albarán, que recibe el resto, o **facturar aparte** la diferencia. Hasta decidirlo, el fichaje muestra «Faltan X h de bono» y cuenta como pendiente.
@@ -161,10 +163,11 @@ Establecer campo [ albaranes_DetalleALBARANES::Concepto ; "BONO DE " & ALBARANES
 Consignar registros/peticiones [ Con diálogo: Desactivado ]
 ```
 
-**Usar los bonos de FileMaker.** Ejecuta las migraciones 004 y 005 (hacen falta aunque no uses FileMaker) y añade `const FM_BONOS = true;` en `config/config.php`:
+**Usar los bonos de FileMaker.** Ejecuta las migraciones 004, 005 y 006 (hacen falta aunque no uses FileMaker) y añade `const FM_BONOS = true;` en `config/config.php`:
 ```bash
 /Applications/XAMPP/xamppfiles/bin/mysql -u root control_horario < sql/migracion_004_filemaker.sql
 /Applications/XAMPP/xamppfiles/bin/mysql -u root control_horario < sql/migracion_005_filemaker_escritura.sql
+/Applications/XAMPP/xamppfiles/bin/mysql -u root control_horario < sql/migracion_006_motivo.sql
 ```
 - **Vincular clientes:** *Bonos > Actualizar desde FileMaker* lee los bonos y tarifas abiertos y une los clientes que se llaman igual en los dos sitios. Los demás se unen con el **N.º de cliente en FileMaker** de su ficha (admin).
 - **Al cerrar una intervención** se lee el bono en ese momento. Saldo = `LimiteHorasBono` - `horasTotales` - horas de la app aún **por anotar** en FileMaker. Solo cuentan los bonos con `isEstadoBono = 1`. Sin conexión no se descuenta nada: el tiempo queda guardado y se cierra después.

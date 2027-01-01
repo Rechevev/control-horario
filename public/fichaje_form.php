@@ -8,7 +8,7 @@ requireLogin();
 $editar = isset($_GET['id']);
 $f = $editar
     ? requireOwned('fichajes', $_GET['id'])          // 404 si no es suyo
-    : ['cliente_id' => null, 'proyecto_id' => null, 'descripcion' => '', 'coste_hora' => null, 'facturado' => 0, 'tipo' => '',
+    : ['cliente_id' => null, 'proyecto_id' => null, 'motivo' => '', 'descripcion' => '', 'coste_hora' => null, 'facturado' => 0, 'tipo' => '',
        'inicio' => date('Y-m-d H:00:00', strtotime('-1 hour')), 'fin' => date('Y-m-d H:00:00'), 'usuario_id' => currentUserId()];
 
 $cli = $f['cliente_id'] ? cliente((int) $f['cliente_id']) : null;
@@ -22,6 +22,7 @@ $v = [
     'inicio'          => datetimeLocal($f['inicio']),
     'fin'             => datetimeLocal($f['fin']),
     'coste_hora'      => decimalInput($f['coste_hora']),
+    'motivo'          => $f['motivo'] ?? '',
     'descripcion'     => $f['descripcion'] ?? '',
     'facturado'       => (bool) $f['facturado'],
     'tipo'            => $f['tipo'],
@@ -30,7 +31,7 @@ $enMarcha = $editar && $f['fin'] === null;
 $errores = [];
 
 if (isPost()) {
-    foreach (['cliente_id', 'cliente_nombre', 'proyecto_id', 'proyecto_nombre', 'inicio', 'fin', 'coste_hora', 'descripcion', 'tipo'] as $k) {
+    foreach (['cliente_id', 'cliente_nombre', 'proyecto_id', 'proyecto_nombre', 'inicio', 'fin', 'coste_hora', 'motivo', 'descripcion', 'tipo'] as $k) {
         $v[$k] = input($k);
     }
     $v['facturado'] = isset($_POST['facturado']);
@@ -57,6 +58,14 @@ if (isPost()) {
     if ($coste === false) {
         $errores['coste_hora'] = 'Escribe un importe válido, por ejemplo 45,00.';
     }
+    if (!$editar && $v['motivo'] === '') {
+        $errores['motivo'] = 'Indica el motivo de la intervención.';
+    } elseif (mb_strlen($v['motivo']) > 500) {
+        $errores['motivo'] = 'El motivo es demasiado largo (500 caracteres como mucho).';
+    }
+    if (!$editar && $v['descripcion'] === '') {
+        $errores['descripcion'] = 'Indica el trabajo efectuado.';
+    }
     if (trim($v['cliente_nombre']) === '') {
         $errores['cliente'] = 'Indica el cliente.';
     }
@@ -78,14 +87,14 @@ if (isPost()) {
         }
         $facturado = facturadoSegunTipo($tipo, $v['facturado'], $editar ? $f : null);
         $datos = [
-            ':t' => $tipo, ':u' => $v['usuario_id'], ':c' => $clienteId, ':p' => $proyectoId, ':d' => $v['descripcion'] ?: null,
+            ':t' => $tipo, ':u' => $v['usuario_id'], ':c' => $clienteId, ':p' => $proyectoId, ':mo' => $v['motivo'] ?: null, ':d' => $v['descripcion'] ?: null,
             ':i' => $inicio, ':fin' => $fin, ':ch' => $coste, ':fa' => $facturado, ':fa2' => $facturado,
         ];
         if ($editar) {
             [$guard, $gp] = writeGuard();
             query(
                 "UPDATE fichajes SET exceso_aparte = IF(tipo = :t0 AND cliente_id = :c0, exceso_aparte, 0), tipo = :t,
-                        usuario_id = :u, cliente_id = :c, proyecto_id = :p, descripcion = :d, inicio = :i, fin = :fin,
+                        usuario_id = :u, cliente_id = :c, proyecto_id = :p, motivo = :mo, descripcion = :d, inicio = :i, fin = :fin,
                         coste_hora = :ch, facturado = :fa, facturado_en = IF(:fa2 = 1, COALESCE(facturado_en, CURDATE()), NULL)
                   WHERE id = :id $guard",
                 $datos + [':id' => $f['id'], ':t0' => $tipo, ':c0' => $clienteId] + $gp
@@ -94,8 +103,8 @@ if (isPost()) {
             flash('success', 'Fichaje actualizado.');
         } else {
             query(
-                'INSERT INTO fichajes (usuario_id, cliente_id, proyecto_id, tipo, descripcion, inicio, fin, coste_hora, facturado, facturado_en)
-                 VALUES (:u, :c, :p, :t, :d, :i, :fin, :ch, :fa, IF(:fa2 = 1, CURDATE(), NULL))',
+                'INSERT INTO fichajes (usuario_id, cliente_id, proyecto_id, tipo, motivo, descripcion, inicio, fin, coste_hora, facturado, facturado_en)
+                 VALUES (:u, :c, :p, :t, :mo, :d, :i, :fin, :ch, :fa, IF(:fa2 = 1, CURDATE(), NULL))',
                 $datos
             );
             $id = (int) db()->lastInsertId();
@@ -197,8 +206,14 @@ require __DIR__ . '/../templates/header.php';
     </div>
 
     <div class="field">
-      <label for="descripcion">Trabajo realizado</label>
-      <textarea id="descripcion" name="descripcion" rows="7"><?= e($v['descripcion']) ?></textarea>
+      <label for="motivo">Motivo de la intervención</label>
+      <textarea id="motivo" name="motivo" rows="2" maxlength="500" <?= $editar ? '' : 'required' ?>><?= e($v['motivo']) ?></textarea>
+      <?php if (isset($errores['motivo'])): ?><small class="error"><?= e($errores['motivo']) ?></small><?php endif; ?>
+    </div>
+    <div class="field">
+      <label for="descripcion">Trabajo efectuado</label>
+      <textarea id="descripcion" name="descripcion" rows="7" <?= $editar ? '' : 'required' ?>><?= e($v['descripcion']) ?></textarea>
+      <?php if (isset($errores['descripcion'])): ?><small class="error"><?= e($errores['descripcion']) ?></small><?php endif; ?>
     </div>
 
     <div class="form-actions">

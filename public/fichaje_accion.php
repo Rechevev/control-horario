@@ -49,6 +49,12 @@ function leerCampos(?array $f = null): array
         $coste = null;
     }
     $descripcion = input('descripcion');
+    $motivo = input('motivo');
+    if (!$f && $motivo === '') {
+        $errores[] = 'Indica el motivo de la intervención.';
+    } elseif (mb_strlen($motivo) > 500) {
+        $errores[] = 'El motivo es demasiado largo (500 caracteres como mucho).';
+    }
     if (mb_strlen($descripcion) > 20000) {
         $errores[] = 'La descripción es demasiado larga.';
     }
@@ -74,6 +80,7 @@ function leerCampos(?array $f = null): array
         'proyecto_id' => $proyectoId,
         'tipo'        => $tipo,
         'coste_hora'  => $coste,
+        'motivo'      => $motivo !== '' ? $motivo : null,
         'descripcion' => $descripcion !== '' ? $descripcion : null,
         'facturado'   => facturadoSegunTipo($tipo, isset($_POST['facturado']), $f),
     ], $errores];
@@ -88,10 +95,10 @@ function actualizarFichaje(array $f, array $d): void
     query(
         "UPDATE fichajes
             SET exceso_aparte = IF(tipo = :t0 AND cliente_id = :c0, exceso_aparte, 0),
-                tipo = :t, cliente_id = :c, proyecto_id = :p, coste_hora = :ch, descripcion = :d,
+                tipo = :t, cliente_id = :c, proyecto_id = :p, coste_hora = :ch, motivo = :mo, descripcion = :d,
                 facturado = :fa, facturado_en = IF(:fa2 = 1, COALESCE(facturado_en, CURDATE()), NULL)
           WHERE id = :id $guard",
-        [':c' => $d['cliente_id'], ':p' => $d['proyecto_id'], ':ch' => $d['coste_hora'], ':d' => $d['descripcion'],
+        [':c' => $d['cliente_id'], ':p' => $d['proyecto_id'], ':ch' => $d['coste_hora'], ':mo' => $d['motivo'], ':d' => $d['descripcion'],
          ':fa' => $d['facturado'], ':fa2' => $d['facturado'], ':id' => $f['id'],
          ':t0' => $d['tipo'], ':c0' => $d['cliente_id'], ':t' => $d['tipo']] + $gp
     );
@@ -149,9 +156,9 @@ switch ($accion) {
         }
         // El temporizador siempre es del usuario que lo pulsa (también si es admin)
         query(
-            'INSERT INTO fichajes (usuario_id, cliente_id, proyecto_id, tipo, descripcion, inicio, fin, coste_hora, facturado, facturado_en)
-             VALUES (:u, :c, :p, :t, :d, :i, :f, :ch, :fa, IF(:fa2 = 1, CURDATE(), NULL))',
-            [':u' => currentUserId(), ':c' => $d['cliente_id'], ':p' => $d['proyecto_id'], ':d' => $d['descripcion'],
+            'INSERT INTO fichajes (usuario_id, cliente_id, proyecto_id, tipo, motivo, descripcion, inicio, fin, coste_hora, facturado, facturado_en)
+             VALUES (:u, :c, :p, :t, :mo, :d, :i, :f, :ch, :fa, IF(:fa2 = 1, CURDATE(), NULL))',
+            [':u' => currentUserId(), ':c' => $d['cliente_id'], ':p' => $d['proyecto_id'], ':mo' => $d['motivo'], ':d' => $d['descripcion'],
              ':t' => $d['tipo'], ':i' => $inicio, ':f' => $fin, ':ch' => $d['coste_hora'], ':fa' => $d['facturado'], ':fa2' => $d['facturado']]
         );
         $id = (int) db()->lastInsertId();
@@ -242,13 +249,13 @@ switch ($accion) {
     case 'continuar':
         $f = requireOwned('fichajes', $_POST['id'] ?? null);
         query(
-            'INSERT INTO fichajes (usuario_id, cliente_id, proyecto_id, tipo, descripcion, inicio, coste_hora)
+            'INSERT INTO fichajes (usuario_id, cliente_id, proyecto_id, tipo, motivo, inicio, coste_hora)
              VALUES (:u, :c, :p, :t, :d, :i, :ch)',
-            [':u' => currentUserId(), ':c' => $f['cliente_id'], ':p' => $f['proyecto_id'], ':d' => $f['descripcion'],
+            [':u' => currentUserId(), ':c' => $f['cliente_id'], ':p' => $f['proyecto_id'], ':d' => $f['motivo'],
              ':t' => $f['tipo'], ':i' => ahora(), ':ch' => $f['coste_hora']]
         );
         $id = (int) db()->lastInsertId();
-        flash('success', 'Nuevo temporizador iniciado con los mismos datos.');
+        flash('success', 'Nuevo temporizador iniciado con el mismo cliente y motivo.');
         redirect("temporizador.php?id=$id");
 
     // ----------------------------------------------- Marcar facturado (uno)

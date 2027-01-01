@@ -32,7 +32,7 @@ $pagina       = min(intParam($_GET, 'pagina') ?? 1, $totalPaginas);
 $offset       = ($pagina - 1) * $porPag;
 
 $filas = query(
-    "SELECT f.id, f.inicio, f.fin, f.descripcion, f.coste_hora, f.facturado, f.tipo, f.exceso_aparte,
+    "SELECT f.id, f.inicio, f.fin, f.motivo, f.descripcion, f.coste_hora, f.facturado, f.tipo, f.exceso_aparte,
             c.nombre AS cliente, p.nombre AS proyecto, u.nombre AS propietario,
             " . sqlMinutosBono('f') . " AS min_bono," . (fmEscribe() ? sqlPorAnotar('f') : '0') . " AS por_anotar,
             $seg AS segundos
@@ -157,7 +157,7 @@ require __DIR__ . '/../templates/header.php';
           </td>
           <td>
             <strong><?= e($r['cliente']) ?></strong><?php if ($r['proyecto']): ?> <span class="muted">· <?= e($r['proyecto']) ?></span><?php endif; ?>
-            <?php if ($r['descripcion']): ?><div class="muted clamp"><?= e(mb_strimwidth($r['descripcion'], 0, 110, '…')) ?></div><?php endif; ?>
+            <?php if ($texto = $r['descripcion'] ?: $r['motivo']): ?><div class="muted clamp"><?= e(mb_strimwidth($texto, 0, 110, '…')) ?></div><?php endif; ?>
           </td>
           <?php if ($verPropietario): ?>
             <td><span class="cell-user"><span class="avatar sm"><?= e(iniciales($r['propietario'])) ?></span><?= e($r['propietario']) ?></span></td>

@@ -225,13 +225,15 @@ document.addEventListener('DOMContentLoaded', () => {
       el.hidden = !el.dataset.tipos.split(' ').includes(tipoReal(tipo));
     });
     const auto = tipo && 'destino' in tipo.dataset;
+    let destinoTexto = tipo?.value === 'garantia' ? '' : saldo?.textContent ?? '';
     const paintDestino = () => {
       paintTipo();
-      saldo.hidden = !saldo.textContent || (auto && tipo.value === 'garantia');
+      saldo.textContent = tipo.value === 'garantia' ? saldo.dataset.garantia : destinoTexto;
+      saldo.hidden = !saldo.textContent;
     };
     const ponerDestino = (destino, texto) => {
       if (auto) tipo.dataset.destino = destino;
-      saldo.textContent = texto || '';
+      destinoTexto = texto || '';
       paintDestino();
     };
     tipo?.addEventListener('change', paintDestino);
@@ -260,7 +262,8 @@ document.addEventListener('DOMContentLoaded', () => {
       proyectos.set('', '');
       showTotal(null);
       await loadProjects(it.nuevo ? null : it.id);
-      proyectos.input.focus();
+      const motivo = form.querySelector('#motivo');
+      (motivo && !motivo.value.trim() ? motivo : proyectos.input).focus();
     });
 
     pRoot.addEventListener('combo:change', e => {
@@ -366,6 +369,11 @@ document.addEventListener('DOMContentLoaded', () => {
     };
     form.addEventListener('change', paint);
     paint();
+    // Lo escrito aquí aún no está guardado
+    let escrito = false;
+    form.addEventListener('input', e => { escrito ||= e.target.tagName === 'TEXTAREA'; });
+    form.addEventListener('submit', () => { escrito = false; });
+    window.addEventListener('beforeunload', e => { if (escrito) { e.preventDefault(); e.returnValue = ''; } });
   }
 
   // ------------------------------------------------- Nombre del archivo subido

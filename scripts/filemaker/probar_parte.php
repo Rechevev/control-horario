@@ -2,7 +2,8 @@
 /**
  * Prueba de partes en una COPIA de FileMaker: crea uno facturable, otro en garantía y otro a
  * domicilio con la misma función que usará la app, y los compara con el último parte de control remoto hecho a mano.
- * Solo escribe en partes_pruebas. Del original solo cuenta los registros, antes y después.
+ * Solo escribe en partes_pruebas. Del original solo lee: cuenta los registros antes y después, y toma
+ * de allí el parte hecho a mano.
  * No enseña datos de clientes: de los textos solo dice si están rellenos.
  *
  *   php scripts/filemaker/probar_parte.php
@@ -53,19 +54,22 @@ $antes = null;
 $codigo = 0;
 try {
     $partes = FileMaker::desdeConfig('partes_pruebas');
-    $total = $partes->total(FM_PARTES_PRESENTACION);
+    $partes->total(FM_PARTES_PRESENTACION);              // si la copia no está, se para aquí
     $antes = contarOriginal();
 
-    // El último de control remoto hecho a mano sirve de modelo y da el cliente de la prueba
+    // El último de control remoto hecho a mano sirve de modelo y da el cliente de la prueba. Se lee del
+    // original, donde no hay partes de pruebas anteriores
+    $original = FileMaker::desdeConfig('partes');
     $modelo = null;
-    foreach ($partes->registros(FM_PARTES_PRESENTACION, null, max(1, $total - 499)) as $r) {
+    foreach ($original->registros(FM_PARTES_PRESENTACION, null, max(1, $antes - 499)) as $r) {
         if (trim((string) $r['fieldData']['TipoAsistencia']) === ASISTENCIA && (int) $r['fieldData']['_FK_IDCliente'] > 0
-            && !str_starts_with((string) $r['fieldData']['TrabajoEfectuado'], 'Prueba de la aplicación')) {
+            && (FileMaker::numero($r['fieldData']['ImporteTotal_ConIVA']) ?? 0) > 0) {
             $modelo = $r;
         }
     }
+    $original->cerrar();
     if (!$modelo) {
-        throw new FileMakerError('No hay ningún parte de control remoto entre los últimos 500 de la copia. No se ha escrito nada.');
+        throw new FileMakerError('No hay ningún parte de control remoto cobrado entre los últimos 500. No se ha escrito nada.');
     }
     $ver = function (array $c): void {
         foreach (A_LA_VISTA as $k) {
@@ -84,8 +88,9 @@ try {
         $id = fmCrearParte($partes, $d, null, function (int $u) use (&$ultimo): void {
             $ultimo = $u;
         });
+        $tras = $partes->total(FM_PARTES_PRESENTACION);
         // Como si se hubiera cortado la conexión: al repetirlo tiene que ver que ya está
-        resultado(fmCrearParte($partes, $d, $ultimo) === $id, 'No se duplica al reintentar');
+        resultado(fmCrearParte($partes, $d, $ultimo) === $id && $partes->total(FM_PARTES_PRESENTACION) === $tras, 'No se duplica al reintentar');
         $r = $partes->registro(FM_PARTES_PRESENTACION, $id);
         $c = $r['fieldData'];
         if (!fmParteCuadra($r, $garantia)) {       // como en los albaranes, puede calcularse al volver a guardar
@@ -101,6 +106,9 @@ try {
             }
         }
         $ver($c);
+        foreach (['Diagnostico' => 'motivo', 'TrabajoEfectuado' => 'trabajo'] as $campo => $clave) {      // textos de la prueba, no de nadie
+            resultado(trim((string) $c[$campo]) === $d[$clave], "$campo: se ha enviado «{$d[$clave]}» y ha quedado «" . valor($c[$campo]) . '»');
+        }
         resultado((int) $c['_PK_IDParte'] > 0, 'Número de parte: ' . valor($c['_PK_IDParte']));
         resultado(fmParteCuadra($r, $garantia), 'Importe total: ' . valor($c['ImporteTotal_ConIVA']) . ($garantia ? ' (debe ser 0)' : ' (debe ser 1,5 h por su precio' . ($salida === null ? '' : ' más 30 de la salida') . ', más IVA)'));
         $faltan = array_keys(array_filter($modelo['fieldData'], fn ($v, $k) => trim((string) $v) !== '' && trim((string) ($c[$k] ?? '')) === '', ARRAY_FILTER_USE_BOTH));

@@ -130,23 +130,27 @@ function fmAlbaranCuadra(array $registro): bool
 
 /**
  * Crea un parte ya cerrado. Devuelve su recordId. Si se cortó un intento anterior, $ultimoAntes es el
- * último parte que había entonces para ese cliente y día: si el nuevo ya está, no se repite.
+ * último parte que había entonces para ese cliente: si hay uno posterior con la misma fecha, horas,
+ * técnico, tipo y garantía, es ese y no se repite. Los textos no se comparan: FileMaker los puede cambiar
+ * al guardarlos. $ajenos: recordId de partes que ya se sabe que son de otra intervención.
  * $avisar(int) recibe ese último parte justo antes de escribir.
  * $d: cliente (su número), fecha y cierre (AAAA-MM-DD), horas, tecnico, motivo, trabajo, asistencia, sede,
  * garantia (bool: precio 0 y ya facturado), precio (por hora; null = el que ponga FileMaker) y
  * salida (precio de la salida a domicilio; null = no hay salida. En garantía se pone a 0).
  */
-function fmCrearParte(FileMaker $partes, array $d, ?int $ultimoAntes = null, ?callable $avisar = null): int
+function fmCrearParte(FileMaker $partes, array $d, ?int $ultimoAntes = null, ?callable $avisar = null, array $ajenos = []): int
 {
-    $delDia = $partes->buscar(FM_PARTES_PRESENTACION, ['_FK_IDCliente' => "=={$d['cliente']}", 'fechaRecepcion' => '==' . date('m/d/Y', strtotime($d['fecha']))]);
-    foreach ($ultimoAntes === null ? [] : $delDia as $p) {
+    $hay = $partes->buscar(FM_PARTES_PRESENTACION, ['_FK_IDCliente' => "=={$d['cliente']}"], '_PK_IDParte');      // los últimos
+    foreach ($ultimoAntes === null ? [] : $hay as $p) {
         $c = $p['fieldData'];
-        if ((int) $p['recordId'] > $ultimoAntes && FileMaker::numero($c['Horas']) === round($d['horas'], 2) && trim((string) $c['idTecnico']) === $d['tecnico']
-            && preg_replace('/\s+/u', ' ', trim((string) $c['TrabajoEfectuado'])) === preg_replace('/\s+/u', ' ', trim($d['trabajo']))) {
+        if ((int) $p['recordId'] > $ultimoAntes && !in_array((int) $p['recordId'], $ajenos, true) && FileMaker::fecha($c['fechaRecepcion']) === $d['fecha']
+            && FileMaker::numero($c['Horas']) === round($d['horas'], 2) && trim((string) $c['idTecnico']) === $d['tecnico']
+            && mb_strtolower(trim((string) $c['TipoAsistencia'])) === mb_strtolower($d['asistencia'])
+            && (mb_strtolower(trim((string) $c['Garantia'])) === 'si') === $d['garantia']) {
             return (int) $p['recordId'];
         }
     }
-    $avisar && $avisar(max([0, ...array_map('intval', array_column($delDia, 'recordId'))]));
+    $avisar && $avisar(max([0, ...array_map('intval', array_column($hay, 'recordId'))]));
     $precio = $d['garantia'] ? 0 : $d['precio'];
     return $partes->crear(FM_PARTES_PRESENTACION, [
         '_FK_IDCliente'    => $d['cliente'],

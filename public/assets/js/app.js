@@ -361,8 +361,11 @@ document.addEventListener('DOMContentLoaded', () => {
     const paint = () => {
       const tipo = form.querySelector('input[name=tipo]:checked')?.value;
       const decision = form.querySelector('input[name=decision]:checked')?.value;
+      const lugar = form.querySelector('input[name=lugar]:checked')?.value;
+      const conParte = tipo !== 'garantia' || form.querySelector('input[name=con_parte]:checked')?.value === '1';
       form.querySelectorAll('[data-panel]').forEach(p => {
-        const on = p.dataset.panel.split(' ').includes(tipo) && (tipo !== 'bono' || !p.dataset.decision || p.dataset.decision === decision);
+        const on = p.dataset.panel.split(' ').includes(tipo) && (tipo !== 'bono' || !p.dataset.decision || p.dataset.decision === decision)
+          && (!('parte' in p.dataset) || conParte) && (!p.dataset.lugar || p.dataset.lugar === lugar);
         p.hidden = !on;
         p.disabled = !on;
       });

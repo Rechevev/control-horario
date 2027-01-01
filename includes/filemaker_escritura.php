@@ -131,7 +131,8 @@ function fmAlbaranCuadra(array $registro): bool
  * último parte que había entonces para ese cliente y día: si el nuevo ya está, no se repite.
  * $avisar(int) recibe ese último parte justo antes de escribir.
  * $d: cliente (su número), fecha y cierre (AAAA-MM-DD), horas, tecnico, motivo, trabajo, asistencia, sede,
- * garantia (bool: precio 0 y ya facturado) y precio (por hora; null = el que ponga FileMaker).
+ * garantia (bool: precio 0 y ya facturado), precio (por hora; null = el que ponga FileMaker) y
+ * salida (precio de la salida a domicilio; null = no hay salida. En garantía se pone a 0).
  */
 function fmCrearParte(FileMaker $partes, array $d, ?int $ultimoAntes = null, ?callable $avisar = null): int
 {
@@ -157,14 +158,16 @@ function fmCrearParte(FileMaker $partes, array $d, ?int $ultimoAntes = null, ?ca
         'Horas'            => round($d['horas'], 2),
         'Garantia'         => $d['garantia'] ? 'SI' : 'NO',
         'isFacturado'      => $d['garantia'] ? 'SI' : 'No',
-    ] + ($precio === null ? [] : ['PrecioXHora' => $precio]));
+    ] + ($precio === null ? [] : ['PrecioXHora' => $precio])
+      + ($d['salida'] === null ? [] : ['numeroSalidasTaller' => 1, 'SalidaTaller' => $d['garantia'] ? 0 : $d['salida']]));
 }
 
-/** ¿El importe de un parte sin piezas es el que toca? En garantía, 0; si no, horas por precio. */
+/** ¿El importe de un parte sin piezas es el que toca? En garantía, 0; si no, horas por precio más la salida. */
 function fmParteCuadra(array $registro, bool $garantia): bool
 {
     $c = $registro['fieldData'];
-    $base = $garantia ? 0 : (FileMaker::numero($c['Horas']) ?? 0) * (FileMaker::numero($c['PrecioXHora']) ?? 0);
+    $base = $garantia ? 0 : (FileMaker::numero($c['Horas']) ?? 0) * (FileMaker::numero($c['PrecioXHora']) ?? 0)
+        + (FileMaker::numero($c['numeroSalidasTaller'] ?? '') ?? 0) * (FileMaker::numero($c['SalidaTaller'] ?? '') ?? 0);
     return ($garantia || $base > 0) && abs((FileMaker::numero($c['ImporteTotal_SinIVA']) ?? 0) - $base) < 0.01
         && (FileMaker::numero($c['ImporteTotal_ConIVA']) ?? 0) >= $base && (!$garantia || !FileMaker::numero($c['ImporteTotal_ConIVA']));
 }

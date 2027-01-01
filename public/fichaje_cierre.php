@@ -63,6 +63,9 @@ $costeTxt = decimalInput($f['coste_hora']);
 $motivo = (string) $f['motivo'];
 $trabajo = (string) $f['descripcion'];
 $conParte = $f['con_parte'] === null ? '' : (string) $f['con_parte'];      // solo garantía: '1', '0' o sin decidir
+// Solo partes: dónde ha sido. Lo fichado desde una conexión de AnyDesk se propone como remoto
+$lugar = $f['lugar'] ?? (query('SELECT 1 FROM conexiones_anydesk WHERE fichaje_id = :f LIMIT 1', [':f' => $id])->fetchColumn() ? 'remoto' : '');
+$salidaTxt = decimalInput($f['tipo'] === 'facturable' && $f['salida'] !== null ? $f['salida'] : PRECIO_SALIDA);
 
 if (isPost()) {
     $tipo = input('tipo');
@@ -74,6 +77,18 @@ if (isPost()) {
     $conParte = in_array(input('con_parte'), ['0', '1'], true) ? input('con_parte') : '';
     if ($fm && $tipo === 'garantia' && $conParte === '') {
         $errores['parte'] = 'Elige si se crea un parte.';
+    }
+    $esParte = $fm && ($tipo === 'facturable' || ($tipo === 'garantia' && $conParte === '1'));
+    $lugar = isset(LUGARES_PARTE[input('lugar')]) ? input('lugar') : '';
+    $salidaTxt = input('salida', $salidaTxt);
+    $salida = null;
+    if ($esParte && $lugar === '') {
+        $errores['lugar'] = 'Elige dónde ha sido.';
+    } elseif ($esParte && $lugar === 'domicilio') {
+        $salida = $tipo === 'garantia' ? 0.0 : parseDecimal($salidaTxt);      // en garantía el total es 0
+        if ($salida === false || $salida === null) {
+            $errores['salida'] = 'Escribe un importe válido, por ejemplo 30,00. Si no se cobra, pon 0.';
+        }
     }
     if (mb_strlen($motivo) > 500) {
         $errores['motivo'] = 'El motivo es demasiado largo (500 caracteres como mucho).';
@@ -121,9 +136,9 @@ if (isPost()) {
         query(
             "UPDATE fichajes
                 SET exceso_aparte = IF(tipo = :t0, exceso_aparte, 0), facturado = :fa,
-                    facturado_en = IF(:fa2 = 1, facturado_en, NULL), tipo = :t, coste_hora = :ch, con_parte = :cp, motivo = :mo, descripcion = :d
+                    facturado_en = IF(:fa2 = 1, facturado_en, NULL), tipo = :t, coste_hora = :ch, con_parte = :cp, lugar = :lu, salida = :sa, motivo = :mo, descripcion = :d
               WHERE id = :id $guard",
-            [':t0' => $tipo, ':t' => $tipo, ':ch' => $coste, ':cp' => $fm && $tipo === 'garantia' ? (int) $conParte : null, ':mo' => $motivo ?: null, ':d' => $trabajo, ':id' => $id,
+            [':t0' => $tipo, ':t' => $tipo, ':ch' => $coste, ':cp' => $fm && $tipo === 'garantia' ? (int) $conParte : null, ':lu' => $esParte ? $lugar : null, ':sa' => $salida, ':mo' => $motivo ?: null, ':d' => $trabajo, ':id' => $id,
              ':fa' => $fa = facturadoSegunTipo($tipo, (bool) $f['facturado'], $f), ':fa2' => $fa] + $gp
         );
         $ultimo = (int) query('SELECT COALESCE(MAX(id), 0) FROM bonos')->fetchColumn();
@@ -278,6 +293,28 @@ require __DIR__ . '/../templates/header.php';
         </label>
       </div>
       <?php if (isset($errores['parte'])): ?><small class="error"><?= e($errores['parte']) ?></small><?php endif; ?>
+    </fieldset>
+    <?php endif; ?>
+    <?php if ($fm): ?>
+    <fieldset class="panel-bono" data-panel="facturable garantia" data-parte>
+      <p class="pregunta">¿Dónde ha sido la intervención?</p>
+      <div class="opciones tres">
+        <?php foreach (LUGARES_PARTE as $k => $nombre): ?>
+          <label class="opcion">
+            <input type="radio" name="lugar" value="<?= e($k) ?>" required <?= $lugar === $k ? 'checked' : '' ?>>
+            <span><strong><?= e($nombre) ?></strong></span>
+          </label>
+        <?php endforeach; ?>
+      </div>
+      <?php if (isset($errores['lugar'])): ?><small class="error"><?= e($errores['lugar']) ?></small><?php endif; ?>
+      <fieldset class="panel-campo" data-panel="facturable" data-lugar="domicilio">
+        <div class="field">
+          <label for="salida">Precio de la salida</label>
+          <div class="input-suffix"><input id="salida" name="salida" value="<?= e($salidaTxt) ?>" inputmode="decimal" required><span>€</span></div>
+          <?php if (isset($errores['salida'])): ?><small class="error"><?= e($errores['salida']) ?></small><?php endif; ?>
+        </div>
+      </fieldset>
+      <fieldset class="panel-campo ancho" data-panel="garantia" data-lugar="domicilio"><p class="hint">En garantía, la salida va a 0 €.</p></fieldset>
     </fieldset>
     <?php endif; ?>
     <?php if ($pedirTecnico): ?>

@@ -65,22 +65,22 @@ final class FileMaker
         return $nombres;
     }
 
-    /** Campos de una presentación: ['campos' => [...], 'portales' => [nombre => [...]]] */
+    /** Campos de una presentación: ['campos' => [...], 'portales' => [nombre => [...]], 'listas' => [...]] */
     public function campos(string $presentacion): array
     {
         $r = $this->pedir('GET', '/layouts/' . rawurlencode($presentacion));
-        return ['campos' => $r['fieldMetaData'] ?? [], 'portales' => $r['portalMetaData'] ?? []];
+        return ['campos' => $r['fieldMetaData'] ?? [], 'portales' => $r['portalMetaData'] ?? [], 'listas' => $r['valueLists'] ?? []];
     }
 
     /**
      * Registros que cumplen el criterio (campo => valor, con los operadores de FileMaker).
-     * Hasta 500, sin portales. Mismo formato que registros(). Solo lectura.
+     * Hasta 500, sin portales; con $ultimos, los de valor más alto en ese campo. Mismo formato que registros(). Solo lectura.
      */
-    public function buscar(string $presentacion, array $criterio): array
+    public function buscar(string $presentacion, array $criterio, string $ultimos = ''): array
     {
         try {
             $r = $this->pedir('POST', '/layouts/' . rawurlencode($presentacion) . '/_find',
-                json_encode(['query' => [$criterio], 'limit' => 500, 'portal' => []], JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR));
+                json_encode(['query' => [$criterio], 'limit' => 500, 'portal' => []] + ($ultimos === '' ? [] : ['sort' => [['fieldName' => $ultimos, 'sortOrder' => 'descend']]]), JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR));
         } catch (FileMakerError $ex) {
             if ($ex->getCode() === 401) {       // ningún registro coincide
                 return [];

@@ -55,6 +55,20 @@ try {
         }
         unset($g);
     }
+    // Opciones de las listas desplegables, y cómo son los partes con salida
+    $meta = $fm->campos(PRESENTACION);
+    $listas = [];
+    foreach ($meta['campos'] as $c) {
+        if (in_array($c['name'] ?? '', ['TipoAsistencia', 'Sede'], true)) {
+            foreach ($meta['listas'] as $l) {
+                if (($c['valueList'] ?? '') !== '' && ($l['name'] ?? '') === $c['valueList']) {
+                    $listas[$c['name']] = array_map(fn ($v) => mb_substr((string) ($v['value'] ?? ''), 0, 40), array_slice($l['values'] ?? [], 0, 20));
+                }
+            }
+        }
+    }
+    $domicilio = $fm->buscar(PRESENTACION, ['TipoAsistencia' => '*domicilio*'], '_PK_IDParte');
+    $salidas = $fm->buscar(PRESENTACION, ['numeroSalidasTaller' => '>0'], '_PK_IDParte');
     $guiones = $fm->guiones();
     $fm->cerrar();
 } catch (FileMakerError $ex) {
@@ -79,6 +93,22 @@ foreach (array_slice($grupos, 0, 8, true) as $tipo => $g) {
             $muestra[] = "$v ($n)";
         }
         echo $muestra ? ': ' . implode(', ', $muestra) . (count($valores) > 6 ? '…' : '') . "\n" : "\n";
+    }
+}
+echo "\n=== OPCIONES ===\n";
+foreach (['TipoAsistencia', 'Sede'] as $campo) {
+    echo "  $campo: " . (empty($listas[$campo]) ? '(sin lista de valores visible)' : implode(' | ', $listas[$campo])) . "\n";
+}
+foreach (['CON «DOMICILIO» EN EL TIPO DE ASISTENCIA' => $domicilio, 'CON SALIDA (numeroSalidasTaller mayor que 0)' => $salidas] as $que => $lista) {
+    echo "\n=== PARTES $que: los " . count($lista) . " más recientes, hasta 500 ===\n";
+    foreach ($lista ? ['TipoAsistencia', 'numeroSalidasTaller', 'SalidaTaller', 'totalSalidaTaller', 'Sede'] : [] as $campo) {
+        $valores = array_count_values(array_map(fn ($r) => mb_substr(trim((string) ($r['fieldData'][$campo] ?? '')), 0, 40), $lista));
+        arsort($valores);
+        $muestra = [];
+        foreach (array_slice($valores, 0, 8, true) as $v => $n) {
+            $muestra[] = ($v === '' ? '(vacío)' : $v) . " ($n)";
+        }
+        echo "  $campo: " . implode(', ', $muestra) . "\n";
     }
 }
 echo "\nGuiones del archivo partes:\n  " . implode("\n  ", $guiones ?: ['(ninguno visible)']) . "\n";

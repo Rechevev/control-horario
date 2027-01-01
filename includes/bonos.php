@@ -31,6 +31,10 @@ const DESTINOS_FICHAJE = [
     'tarifa_plana' => 'Tarifa plana',
     'ninguno'      => 'Sin parte',
 ];
+/** Dónde ha sido una intervención que va a un parte. */
+const LUGARES_PARTE = ['remoto' => 'En remoto', 'taller' => 'En el taller', 'domicilio' => 'A domicilio'];
+/** Precio propuesto de una salida a domicilio; se puede cambiar al cerrar. */
+const PRECIO_SALIDA = 30.0;
 
 // Se pueden cambiar definiendo estas constantes en config.php
 defined('BONO_HORAS')     || define('BONO_HORAS', 10);

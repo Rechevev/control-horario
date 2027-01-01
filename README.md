@@ -53,7 +53,8 @@ control-horario/
 │   ├── migracion_004_filemaker.sql       ← vínculo con FileMaker
 │   ├── migracion_005_filemaker_escritura.sql ← lo que la app escribe en FileMaker
 │   ├── migracion_006_motivo.sql              ← motivo de la intervención (obligatoria)
-│   └── migracion_007_parte_garantia.sql      ← si una garantía lleva parte (obligatoria)
+│   ├── migracion_007_parte_garantia.sql      ← si una garantía lleva parte (obligatoria)
+│   └── migracion_008_lugar.sql               ← lugar y salida de los partes (obligatoria)
 └── scripts/
     ├── crear_admin.php
     ├── filemaker/explorar.php  ← comprueba la conexión y lista presentaciones y campos
@@ -97,6 +98,7 @@ Los importes se calculan con las **horas facturables** de cada fichaje: mínimo 
 | **Bono de horas** | Sus horas se descuentan del bono, con la misma regla de bloques de 30 min. |
 
 - **Garantía:** al cerrarla se pregunta si se crea un parte (facturado, en garantía y con total 0) o si solo queda en la app.
+- **Partes:** al cerrar se pregunta si ha sido en remoto, en el taller o a domicilio. A domicilio propone 30 € de salida, que se pueden cambiar (en garantía, 0). Lo fichado desde AnyDesk sale como remoto.
 - **Motivo y trabajo:** el motivo se pide al empezar, junto al cliente, y el trabajo efectuado al cerrar. En el bono o la tarifa plana se anota el trabajo efectuado.
 - **Al fichar** solo se pregunta si es facturable o garantía. Lo facturable va al bono o a la tarifa plana del cliente; al elegirlo se mira en FileMaker qué tiene. Si no tiene nada, va como parte (facturable), y si tiene ambos, se elige al cerrar. Al detener se vuelve a mirar y se confirma; «Cobrarla de otra forma» permite una excepción.
 - **Sin FileMaker** manda el «Tipo habitual al fichar» de la ficha del cliente; en automático, bono si tiene alguno activo.
@@ -155,9 +157,9 @@ Sin nombres, lista los archivos del servidor e indica en cuáles entra la cuenta
 
 `php scripts/filemaker/comprobar.php` lee los bonos y las tarifas planas y enseña recuentos: si `horasTotales` coincide con la suma de sus líneas, qué significan los estados, la numeración y los id de técnico. No cambia nada ni enseña nombres, descripciones o importes.
 
-**Cómo se rellenan los partes.** `php scripts/filemaker/comprobar_partes.php` mira los últimos 300 y dice qué campos llevan, según el tipo de asistencia. Solo lee y no enseña datos de clientes ni de equipos.
+**Cómo se rellenan los partes.** `php scripts/filemaker/comprobar_partes.php` mira los últimos 300 y dice qué campos llevan, según el tipo de asistencia, y cómo son los que tienen salida. Solo lee y no enseña datos de clientes ni de equipos.
 
-**Probar los partes en una copia.** `php scripts/filemaker/probar_parte.php` crea en `partes_pruebas` un parte facturable y otro en garantía (precio 0, `Garantia` e `isFacturado` en sí) y los compara con el último hecho a mano. La app aún no crea partes.
+**Probar los partes en una copia.** `php scripts/filemaker/probar_parte.php` crea en `partes_pruebas` un parte facturable, otro en garantía (precio 0, `Garantia` e `isFacturado` en sí) y otro a domicilio (con salida), y los compara con el último hecho a mano. La app aún no crea partes.
 
 **Probar la escritura en una copia.** `php scripts/filemaker/probar_escritura.php` crea un bono, sus líneas, su albarán y una línea de tarifa plana con las mismas funciones que la app. Antes enseña, sin datos de clientes, los importes de los últimos albaranes de bono, para compararlos con el suyo. Solo escribe en `bonos_pruebas`, `albaran_pruebas` y `tarifasplanas_pruebas`; de los originales cuenta los registros antes y después. La cuenta de la app necesita también acceso a `movim_pruebas` (líneas de los albaranes, con permiso para crear) y a `gtarifas_pruebas` (precios). Necesita en `albaran_pruebas` el guion `App_LineaAlbaran`, que se ejecuta sobre el albarán recién creado y no usa el portapapeles:
 ```
@@ -167,12 +169,13 @@ Establecer campo [ albaranes_DetalleALBARANES::Concepto ; "BONO DE " & ALBARANES
 Consignar registros/peticiones [ Con diálogo: Desactivado ]
 ```
 
-**Usar los bonos de FileMaker.** Ejecuta las migraciones 004 a 007 (hacen falta aunque no uses FileMaker) y añade `const FM_BONOS = true;` en `config/config.php`:
+**Usar los bonos de FileMaker.** Ejecuta las migraciones 004 a 008 (hacen falta aunque no uses FileMaker) y añade `const FM_BONOS = true;` en `config/config.php`:
 ```bash
 /Applications/XAMPP/xamppfiles/bin/mysql -u root control_horario < sql/migracion_004_filemaker.sql
 /Applications/XAMPP/xamppfiles/bin/mysql -u root control_horario < sql/migracion_005_filemaker_escritura.sql
 /Applications/XAMPP/xamppfiles/bin/mysql -u root control_horario < sql/migracion_006_motivo.sql
 /Applications/XAMPP/xamppfiles/bin/mysql -u root control_horario < sql/migracion_007_parte_garantia.sql
+/Applications/XAMPP/xamppfiles/bin/mysql -u root control_horario < sql/migracion_008_lugar.sql
 ```
 - **Vincular clientes:** *Bonos > Actualizar desde FileMaker* lee los bonos y tarifas abiertos y une los clientes que se llaman igual en los dos sitios. Los demás se unen con el **N.º de cliente en FileMaker** de su ficha (admin).
 - **Al cerrar una intervención** se lee el bono en ese momento. Saldo = `LimiteHorasBono` - `horasTotales` - horas de la app aún **por anotar** en FileMaker. Solo cuentan los bonos con `isEstadoBono = 1`. Sin conexión no se descuenta nada: el tiempo queda guardado y se cierra después.

@@ -416,6 +416,7 @@ input:disabled { background: var(--surface-2); color: var(--muted); }
 .opcion small { color: var(--muted); }
 .otras { margin-top: 10px; }
 .otras summary { cursor: pointer; color: var(--muted); font-size: 13px; padding: 4px 0; }
+.opciones.tres { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 .otras .opciones { margin-top: 8px; }
 .panel-bono { padding: 16px !important; border-radius: 11px; background: var(--surface-2); border: 1px solid var(--border) !important; }
 .reparto { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; }
@@ -449,7 +450,7 @@ input:disabled { background: var(--surface-2); color: var(--muted); }
 .doc-firma { margin: 60px 0 0 auto; width: 260px; padding-top: 8px; border-top: 1px solid var(--muted); text-align: center; font-size: 13px; color: var(--muted); }
 
 @media (max-width: 700px) {
-  .opciones, .saldo-grande { grid-template-columns: 1fr; }
+  .opciones, .opciones.tres, .saldo-grande { grid-template-columns: 1fr; }
   .cierre-horas div { text-align: left; }
   .documento { padding: 20px; }
 }

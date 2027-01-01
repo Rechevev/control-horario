@@ -98,6 +98,8 @@ CREATE TABLE IF NOT EXISTS fichajes (
   tipo            ENUM('facturable','garantia','tarifa_plana','bono') NOT NULL DEFAULT 'facturable',
   exceso_aparte   TINYINT(1) NOT NULL DEFAULT 0,
   con_parte       TINYINT(1) NULL,
+  lugar           ENUM('remoto','taller','domicilio') NULL,
+  salida          DECIMAL(10,2) NULL,
   motivo          VARCHAR(500) NULL,
   descripcion     TEXT NULL,
   inicio          DATETIME NOT NULL,

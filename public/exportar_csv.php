@@ -10,7 +10,7 @@ requireLogin();
 $seg = sqlSegundos('f');
 
 $filas = query(
-    "SELECT f.id, f.inicio, f.fin, f.motivo, f.descripcion, f.coste_hora, f.facturado, f.facturado_en, f.tipo, " . sqlDestino('f') . " AS destino,
+    "SELECT f.id, f.inicio, f.fin, f.motivo, f.descripcion, f.coste_hora, f.facturado, f.facturado_en, f.tipo, f.lugar, f.salida, " . sqlDestino('f') . " AS destino,
             (SELECT l.numero FROM fm_lineas l WHERE l.fichaje_id = f.id AND l.bono_id = 0 AND l.estado = 'hecha') AS num_fm, " . sqlMinutosBono('f') . " AS min_bono,
             c.nombre AS cliente, c.nif, p.nombre AS proyecto, u.nombre AS usuario, $seg AS segundos
      " . SQL_FICHAJES_FROM . " WHERE $where ORDER BY f.inicio",
@@ -27,7 +27,7 @@ fwrite($out, "\xEF\xBB\xBF");   // BOM para que Excel detecte UTF-8
 // Un texto que empiece por = + - o @ Excel lo tomaría por una fórmula: se le antepone un apóstrofo
 $texto = fn (?string $t) => preg_match('/^[=+\-@\t\r]/', (string) $t) ? "'$t" : (string) $t;
 $fila = fn (array $c) => fputcsv($out, $c, ';', '"', '');
-$fila(['ID', 'Usuario', 'Cliente', 'NIF', 'Proyecto', 'Fecha', 'Inicio', 'Fin', 'Horas reales', 'Duración', 'Horas facturables', 'Coste/hora', 'Importe', 'Facturado', 'Fecha factura', 'Motivo', 'Trabajo efectuado', 'Tipo', 'Destino', 'N.º de bono o tarifa', 'Horas de bono', 'Horas a facturar aparte']);
+$fila(['ID', 'Usuario', 'Cliente', 'NIF', 'Proyecto', 'Fecha', 'Inicio', 'Fin', 'Horas reales', 'Duración', 'Horas facturables', 'Coste/hora', 'Importe', 'Facturado', 'Fecha factura', 'Motivo', 'Trabajo efectuado', 'Tipo', 'Destino', 'N.º de bono o tarifa', 'Horas de bono', 'Horas a facturar aparte', 'Lugar', 'Salida a domicilio']);
 foreach ($filas as $r) {
     $importe = importeAFacturar($r);
     $fila([
@@ -41,6 +41,8 @@ foreach ($filas as $r) {
         $r['tipo'] === 'garantia' ? 'Garantía' : 'Facturable', DESTINOS_FICHAJE[$r['destino']],
         $r['min_bono'] > 0 ? implode(' + ', array_column(consumosDeFichaje((int) $r['id']), 'codigo')) : $r['num_fm'],
         horasDecimal($r['min_bono'] * 60), horasDecimal(segundosAFacturar($r)),
+        $r['destino'] === 'parte' ? LUGARES_PARTE[$r['lugar']] ?? '' : '',
+        $r['destino'] === 'parte' && $r['salida'] !== null ? number_format((float) $r['salida'], 2, ',', '') : '',
     ]);
 }
 fclose($out);

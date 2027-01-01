@@ -1,7 +1,7 @@
 <?php
 /**
- * Prueba de partes en una COPIA de FileMaker: crea uno facturable y otro en garantía con la misma
- * función que usará la app, y los compara con el último parte de control remoto hecho a mano.
+ * Prueba de partes en una COPIA de FileMaker: crea uno facturable, otro en garantía y otro a
+ * domicilio con la misma función que usará la app, y los compara con el último parte de control remoto hecho a mano.
  * Solo escribe en partes_pruebas. Del original solo cuenta los registros, antes y después.
  * No enseña datos de clientes: de los textos solo dice si están rellenos.
  *
@@ -75,11 +75,20 @@ try {
     echo "=== PARTE HECHO A MANO (modelo) ===\n";
     $ver($modelo['fieldData']);
 
-    foreach (['FACTURABLE' => false, 'EN GARANTÍA' => true] as $que => $garantia) {
+    // «Asistencia en domicilio», escrito como ya esté en FileMaker para no crear otra variante
+    $tipos = array_count_values(array_filter(array_map(fn ($r) => trim((string) $r['fieldData']['TipoAsistencia']),
+        $partes->buscar(FM_PARTES_PRESENTACION, ['TipoAsistencia' => '*domicilio*'], '_PK_IDParte'))));
+    arsort($tipos);
+    $domicilio = (string) array_key_first($tipos);
+    foreach (['FACTURABLE' => [false, null], 'EN GARANTÍA' => [true, null], 'A DOMICILIO' => [false, 30.0]] as $que => [$garantia, $salida]) {
         echo "\n=== PARTE $que ===\n";
+        if ($salida !== null && $domicilio === '') {
+            resultado(false, 'Ningún parte tiene un tipo de asistencia con «domicilio». Este no se ha creado.');
+            continue;
+        }
         $d = ['cliente' => (int) $modelo['fieldData']['_FK_IDCliente'], 'fecha' => date('Y-m-d'), 'cierre' => date('Y-m-d'), 'horas' => 1.5, 'tecnico' => TECNICO,
-              'motivo' => 'Prueba de la aplicación: motivo', 'trabajo' => "Prueba de la aplicación: trabajo ($que)", 'asistencia' => ASISTENCIA, 'sede' => 'SADAR',
-              'garantia' => $garantia, 'precio' => null];
+              'motivo' => 'Prueba de la aplicación: motivo', 'trabajo' => "Prueba de la aplicación: trabajo ($que)", 'asistencia' => $salida === null ? ASISTENCIA : $domicilio, 'sede' => 'SADAR',
+              'garantia' => $garantia, 'precio' => null, 'salida' => $salida];
         $ultimo = null;
         $id = fmCrearParte($partes, $d, null, function (int $u) use (&$ultimo): void {
             $ultimo = $u;
@@ -96,7 +105,7 @@ try {
         }
         $ver($c);
         resultado((int) $c['_PK_IDParte'] > 0, 'Número de parte: ' . valor($c['_PK_IDParte']));
-        resultado(fmParteCuadra($r, $garantia), 'Importe total: ' . valor($c['ImporteTotal_ConIVA']) . ($garantia ? ' (debe ser 0)' : ' (debe ser 1,5 h por su precio, más IVA)'));
+        resultado(fmParteCuadra($r, $garantia), 'Importe total: ' . valor($c['ImporteTotal_ConIVA']) . ($garantia ? ' (debe ser 0)' : ' (debe ser 1,5 h por su precio' . ($salida === null ? '' : ' más 30 de la salida') . ', más IVA)'));
         $faltan = array_keys(array_filter($modelo['fieldData'], fn ($v, $k) => trim((string) $v) !== '' && trim((string) ($c[$k] ?? '')) === '', ARRAY_FILTER_USE_BOTH));
         echo '  Campos que el hecho a mano tiene y este no: ' . ($faltan ? implode(', ', $faltan) : 'ninguno') . "\n";
     }

@@ -155,6 +155,8 @@ Sin nombres, lista los archivos del servidor e indica en cuáles entra la cuenta
 
 **Cómo se rellenan los partes.** `php scripts/filemaker/comprobar_partes.php` mira los últimos 300 y dice qué campos llevan, según el tipo de asistencia. Solo lee y no enseña datos de clientes ni de equipos.
 
+**Probar los partes en una copia.** `php scripts/filemaker/probar_parte.php` crea en `partes_pruebas` un parte facturable y otro en garantía (precio 0, `Garantia` e `isFacturado` en sí) y los compara con el último hecho a mano. La app aún no crea partes.
+
 **Probar la escritura en una copia.** `php scripts/filemaker/probar_escritura.php` crea un bono, sus líneas, su albarán y una línea de tarifa plana con las mismas funciones que la app. Antes enseña, sin datos de clientes, los importes de los últimos albaranes de bono, para compararlos con el suyo. Solo escribe en `bonos_pruebas`, `albaran_pruebas` y `tarifasplanas_pruebas`; de los originales cuenta los registros antes y después. La cuenta de la app necesita también acceso a `movim_pruebas` (líneas de los albaranes, con permiso para crear) y a `gtarifas_pruebas` (precios). Necesita en `albaran_pruebas` el guion `App_LineaAlbaran`, que se ejecuta sobre el albarán recién creado y no usa el portapapeles:
 ```
 Establecer campo [ albaranes_DetalleALBARANES::id_Producto ; "Bono" & ALBARANES::LimiteHorasBono ]

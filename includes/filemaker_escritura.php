@@ -30,6 +30,7 @@ const FM_LIMITES = [10, 20, 30, 40, 50];            // horas para las que hay pr
 const FM_HORAS_TARIFA = 10;                         // el único con precio de tarifa; el de los demás se negocia
 const FM_PORTAL_ALBARAN = 'albaranes_DetalleALBARANES';
 const FM_GUION_ALBARAN = 'App_LineaAlbaran';        // archivo albaran: producto, unidades y concepto
+const FM_PARTES_PRESENTACION = 'Partes_AppleSAT';
 
 // --- FileMaker, sin MySQL ------------------------------------------------------
 
@@ -123,6 +124,49 @@ function fmAlbaranCuadra(array $registro): bool
     $base = (FileMaker::numero($a['baseImponible_IVA_21']) ?? 0) + (FileMaker::numero($a['baseImponible_IVA_0']) ?? 0);
     $lineas = array_sum(array_map(fn ($l) => FileMaker::numero($l[FM_PORTAL_ALBARAN . '::PrecioDeCoste_x_Unidades'] ?? '') ?? 0, $registro['portalData'][FM_PORTAL_ALBARAN] ?? []));
     return $base > 0 && abs($base - $lineas) < 0.01 && (FileMaker::numero($a['Importe_TOTAL']) ?? 0) >= $base;
+}
+
+/**
+ * Crea un parte ya cerrado. Devuelve su recordId. Si se cortó un intento anterior, $ultimoAntes es el
+ * último parte que había entonces para ese cliente y día: si el nuevo ya está, no se repite.
+ * $avisar(int) recibe ese último parte justo antes de escribir.
+ * $d: cliente (su número), fecha y cierre (AAAA-MM-DD), horas, tecnico, motivo, trabajo, asistencia, sede,
+ * garantia (bool: precio 0 y ya facturado) y precio (por hora; null = el que ponga FileMaker).
+ */
+function fmCrearParte(FileMaker $partes, array $d, ?int $ultimoAntes = null, ?callable $avisar = null): int
+{
+    $delDia = $partes->buscar(FM_PARTES_PRESENTACION, ['_FK_IDCliente' => "=={$d['cliente']}", 'fechaRecepcion' => '==' . date('m/d/Y', strtotime($d['fecha']))]);
+    foreach ($ultimoAntes === null ? [] : $delDia as $p) {
+        $c = $p['fieldData'];
+        if ((int) $p['recordId'] > $ultimoAntes && FileMaker::numero($c['Horas']) === round($d['horas'], 2) && trim((string) $c['idTecnico']) === $d['tecnico']
+            && preg_replace('/\s+/u', ' ', trim((string) $c['TrabajoEfectuado'])) === preg_replace('/\s+/u', ' ', trim($d['trabajo']))) {
+            return (int) $p['recordId'];
+        }
+    }
+    $avisar && $avisar(max([0, ...array_map('intval', array_column($delDia, 'recordId'))]));
+    $precio = $d['garantia'] ? 0 : $d['precio'];
+    return $partes->crear(FM_PARTES_PRESENTACION, [
+        '_FK_IDCliente'    => $d['cliente'],
+        'fechaRecepcion'   => date('m/d/Y', strtotime($d['fecha'])),
+        'FechaCierre'      => date('m/d/Y', strtotime($d['cierre'])),
+        'TipoAsistencia'   => $d['asistencia'],
+        'Sede'             => $d['sede'],
+        'idTecnico'        => $d['tecnico'],
+        'Diagnostico'      => $d['motivo'],
+        'TrabajoEfectuado' => $d['trabajo'],
+        'Horas'            => round($d['horas'], 2),
+        'Garantia'         => $d['garantia'] ? 'SI' : 'NO',
+        'isFacturado'      => $d['garantia'] ? 'SI' : 'No',
+    ] + ($precio === null ? [] : ['PrecioXHora' => $precio]));
+}
+
+/** ¿El importe de un parte sin piezas es el que toca? En garantía, 0; si no, horas por precio. */
+function fmParteCuadra(array $registro, bool $garantia): bool
+{
+    $c = $registro['fieldData'];
+    $base = $garantia ? 0 : (FileMaker::numero($c['Horas']) ?? 0) * (FileMaker::numero($c['PrecioXHora']) ?? 0);
+    return ($garantia || $base > 0) && abs((FileMaker::numero($c['ImporteTotal_SinIVA']) ?? 0) - $base) < 0.01
+        && (FileMaker::numero($c['ImporteTotal_ConIVA']) ?? 0) >= $base && (!$garantia || !FileMaker::numero($c['ImporteTotal_ConIVA']));
 }
 
 // --- Aplicación ----------------------------------------------------------------

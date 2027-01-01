@@ -27,7 +27,7 @@ fwrite($out, "\xEF\xBB\xBF");   // BOM para que Excel detecte UTF-8
 // Un texto que empiece por = + - o @ Excel lo tomaría por una fórmula: se le antepone un apóstrofo
 $texto = fn (?string $t) => preg_match('/^[=+\-@\t\r]/', (string) $t) ? "'$t" : (string) $t;
 $fila = fn (array $c) => fputcsv($out, $c, ';', '"', '');
-$fila(['ID', 'Usuario', 'Cliente', 'NIF', 'Proyecto', 'Fecha', 'Inicio', 'Fin', 'Horas reales', 'Duración', 'Horas facturables', 'Coste/hora', 'Importe', 'Facturado', 'Fecha factura', 'Motivo', 'Trabajo efectuado', 'Tipo', 'Destino', 'N.º de bono o tarifa', 'Horas de bono', 'Horas a facturar aparte', 'Lugar', 'Salida a domicilio']);
+$fila(['ID', 'Usuario', 'Cliente', 'NIF', 'Proyecto', 'Fecha', 'Inicio', 'Fin', 'Horas reales', 'Duración', 'Horas facturables', 'Coste/hora', 'Importe', 'Facturado', 'Fecha factura', 'Motivo', 'Trabajo efectuado', 'Tipo', 'Destino', 'N.º de bono, tarifa o parte', 'Horas de bono', 'Horas a facturar aparte', 'Lugar', 'Salida a domicilio']);
 foreach ($filas as $r) {
     $importe = importeAFacturar($r);
     $fila([

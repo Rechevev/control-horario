@@ -202,9 +202,10 @@ CREATE TABLE IF NOT EXISTS bono_consumos (
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 -- -------------------------------------------------------------
---  Líneas que la app escribe en FileMaker. bono_id = 0: tarifa plana.
---  fm_registro: recordId del bono o la tarifa. ultima_linea: la última
---  que tenía antes de escribir; si se corta la conexión, permite
+--  Líneas que la app escribe en FileMaker. bono_id = 0: tarifa plana o,
+--  si el fichaje es facturable o garantía, el parte creado.
+--  fm_registro: recordId del bono, la tarifa o el parte. ultima_linea: la
+--  última (o el último parte del cliente) que tenía antes de escribir; si se corta la conexión, permite
 --  comprobar si la línea llegó y no repetirla.
 --   pendiente: no está en FileMaker · enviando: no se sabe · hecha: está.
 -- -------------------------------------------------------------

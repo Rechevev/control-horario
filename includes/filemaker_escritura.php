@@ -31,6 +31,7 @@ const FM_HORAS_TARIFA = 10;                         // el único con precio de t
 const FM_PORTAL_ALBARAN = 'albaranes_DetalleALBARANES';
 const FM_GUION_ALBARAN = 'App_LineaAlbaran';        // archivo albaran: producto, unidades y concepto
 const FM_PARTES_PRESENTACION = 'Partes_AppleSAT';
+const FM_SEDE = 'SADAR';
 /** TipoAsistencia de cada lugar (claves de LUGARES_PARTE), escrito como en los partes de FileMaker. */
 const FM_ASISTENCIA = ['remoto' => 'CONTROL REMOTO', 'taller' => 'Laboratorio', 'domicilio' => 'ASISTENCIA EN DOMICILIO'];
 
@@ -234,7 +235,7 @@ function fmConBloqueo(int $clienteId, callable $fn): ?string
     }
 }
 
-/** Un fichaje de tarifa plana terminado queda con su línea por anotar; si deja de serlo, se quita. */
+/** Un fichaje de tarifa plana terminado queda con su línea por anotar; si deja de serlo, se quita (salvo que espere su parte). */
 function prepararLineaTarifa(int $fichajeId): void
 {
     if (!fmEscribe()) {
@@ -243,8 +244,111 @@ function prepararLineaTarifa(int $fichajeId): void
     if (query("SELECT 1 FROM fichajes WHERE id = :f AND tipo = 'tarifa_plana' AND fin IS NOT NULL", [':f' => $fichajeId])->fetchColumn()) {
         query('INSERT IGNORE INTO fm_lineas (fichaje_id, bono_id) VALUES (:f, 0)', [':f' => $fichajeId]);
     } else {
-        query("DELETE FROM fm_lineas WHERE fichaje_id = :f AND bono_id = 0 AND estado = 'pendiente'", [':f' => $fichajeId]);
+        query("DELETE l FROM fm_lineas l JOIN fichajes f ON f.id = l.fichaje_id
+                WHERE l.fichaje_id = :f AND l.bono_id = 0 AND l.estado = 'pendiente' AND NOT (" . sqlDestino('f') . " = 'parte' AND f.lugar IS NOT NULL)", [':f' => $fichajeId]);
     }
+}
+
+/** Al cerrar un fichaje que va a un parte: queda pendiente de crearlo. Lo llama solo el cierre, así los antiguos no cuentan. */
+function prepararParte(int $fichajeId): void
+{
+    query('INSERT INTO fm_lineas (fichaje_id, bono_id) VALUES (:f, 0)
+           ON DUPLICATE KEY UPDATE fm_registro = NULL, numero = NULL, tipo_actuacion = NULL', [':f' => $fichajeId]);
+}
+
+/** Texto que se escribe en FileMaker como trabajo de un fichaje. */
+function fmDescripcion(array $f): string
+{
+    return trim(implode("\n", array_filter([$f['proyecto'], $f['descripcion']]))) ?: 'Asistencia técnica';
+}
+
+/**
+ * Crea en FileMaker el parte de un fichaje, si lo tiene pendiente, y lo enlaza. Avisa con flash() de su
+ * número e importe. Devuelve null o el motivo si no se ha podido. Hay que llamarla con el cliente bloqueado.
+ */
+function crearParteFm(array $f): ?string
+{
+    $clave = [':f' => $f['id']];
+    $l = query('SELECT * FROM fm_lineas WHERE fichaje_id = :f AND bono_id = 0', $clave)->fetch();
+    if (!$l || $l['estado'] === 'hecha') {
+        return null;
+    }
+    if ($f['lugar'] === null) {
+        return 'Falta indicar dónde ha sido la intervención.';
+    }
+    $segundos = segundosFacturables(strtotime($f['fin']) - strtotime($f['inicio']));
+    if ($segundos <= 0) {
+        return 'La intervención no llega a contar tiempo. Corrige sus horas antes de crear el parte.';
+    }
+    $garantia = $f['tipo'] === 'garantia';
+    $reintento = $l['estado'] === 'enviando';
+    $partes = null;
+    try {
+        $fmId = fmIdCliente((int) $f['cliente_id']);
+        if ($fmId === null) {
+            return 'Este cliente no está vinculado con FileMaker. Un administrador puede indicar su número en la ficha del cliente.';
+        }
+        // Partes que ya son de otra intervención: un reintento no debe tomarlos por el suyo
+        $ajenos = array_map('intval', query(
+            "SELECT l.fm_registro FROM fm_lineas l JOIN fichajes f ON f.id = l.fichaje_id
+              WHERE l.bono_id = 0 AND l.fichaje_id <> :f AND l.fm_registro IS NOT NULL AND f.tipo IN ('facturable', 'garantia')",
+            $clave
+        )->fetchAll(PDO::FETCH_COLUMN));
+        $partes = fmAbrir('partes');
+        $creado = false;
+        try {
+            $id = fmCrearParte($partes, [
+                'cliente'    => $fmId,
+                'fecha'      => substr($f['inicio'], 0, 10),
+                'cierre'     => substr($f['fin'], 0, 10),
+                'horas'      => $segundos / 3600,
+                'tecnico'    => $f['fm_tecnico'],
+                'motivo'     => (string) $f['motivo'],
+                'trabajo'    => fmDescripcion($f),
+                'asistencia' => FM_ASISTENCIA[$f['lugar']],
+                'sede'       => FM_SEDE,
+                'garantia'   => $garantia,
+                'precio'     => $f['coste_hora'] === null ? null : (float) $f['coste_hora'],
+                'salida'     => $f['salida'] === null ? null : (float) $f['salida'],
+            ], $reintento ? (int) $l['ultima_linea'] : null, function (int $ultimo) use ($clave, &$creado): void {
+                query("UPDATE fm_lineas SET estado = 'enviando', ultima_linea = :u WHERE fichaje_id = :f AND bono_id = 0", $clave + [':u' => $ultimo]);
+                $creado = true;
+            }, $ajenos);
+        } catch (FileMakerError $ex) {
+            // Rechazado al crearlo: seguro que no está. Si ha fallado antes, al leer, el estado anterior sigue valiendo
+            if ($creado && $ex->getCode() !== 0) {
+                query("UPDATE fm_lineas SET estado = 'pendiente' WHERE fichaje_id = :f AND bono_id = 0", $clave);
+            }
+            throw $ex;
+        }
+        query("UPDATE fm_lineas SET estado = 'hecha', fm_registro = :r WHERE fichaje_id = :f AND bono_id = 0", $clave + [':r' => $id]);
+    } catch (FileMakerError $ex) {
+        fmCerrar(array_filter([$partes]));
+        return fmTextoError($ex);
+    }
+    // El parte ya está: lo que falle desde aquí no obliga a repetirlo
+    try {
+        $r = $partes->registro(FM_PARTES_PRESENTACION, $id);
+        $c = $r['fieldData'];
+        $numero = trim((string) $c['_PK_IDParte']);
+        query('UPDATE fm_lineas SET numero = :n WHERE fichaje_id = :f AND bono_id = 0', $clave + [':n' => $numero]);
+        if (!$garantia) {       // el precio por hora que ha puesto FileMaker, si no se indicó otro
+            query('UPDATE fichajes SET coste_hora = COALESCE(coste_hora, :p) WHERE id = :f', $clave + [':p' => FileMaker::numero($c['PrecioXHora'])]);
+        }
+        if (!$creado) {
+            flash('warning', "El intento anterior sí llegó a FileMaker: se ha enlazado el parte $numero, sin crear otro. Comprueba allí que es el de esta intervención.");
+        }
+        $texto = ($creado ? 'Creado el parte' : 'Parte') . " $numero en FileMaker";
+        fmParteCuadra($r, $garantia)
+            ? flash('success', "$texto: " . dinero(FileMaker::numero($c['ImporteTotal_ConIVA']) ?? 0) . ($garantia ? ', en garantía.' : ', IVA incluido.'))
+            : flash('danger', "$texto, pero su importe no cuadra con las horas y la salida. Corrígelo allí antes de facturarlo.");
+    } catch (FileMakerError $ex) {
+        error_log('FileMaker: ' . $ex->getMessage());
+        flash('warning', 'El parte está creado en FileMaker, pero no se ha podido leer su número ni comprobar su importe. Míralo allí.');
+    } finally {
+        fmCerrar([$partes]);
+    }
+    return null;
 }
 
 /** Condición SQL: al fichaje le faltan horas por anotar en FileMaker. */
@@ -271,7 +375,7 @@ function lineasFm(int $fichajeId): array
     )->fetchAll();
 }
 
-/** Escribe en FileMaker las líneas que falten de un fichaje. Devuelve null si está todo o el motivo si no. */
+/** Escribe en FileMaker las líneas o el parte que falten de un fichaje. Devuelve null si está todo o el motivo si no. */
 function anotarEnFm(int $fichajeId): ?string
 {
     $f = query(
@@ -279,7 +383,7 @@ function anotarEnFm(int $fichajeId): ?string
            JOIN usuarios u ON u.id = f.usuario_id LEFT JOIN proyectos p ON p.id = f.proyecto_id WHERE f.id = :f',
         [':f' => $fichajeId]
     )->fetch();
-    if (!$f || !fmEscribe() || $f['fin'] === null || !in_array($f['tipo'], ['bono', 'tarifa_plana'], true)) {
+    if (!$f || !fmEscribe() || $f['fin'] === null) {
         return null;
     }
     if (!$f['fm_tecnico']) {
@@ -287,6 +391,9 @@ function anotarEnFm(int $fichajeId): ?string
     }
     $cid = (int) $f['cliente_id'];
     $error = fmConBloqueo($cid, function () use ($fichajeId, $f): ?string {
+        if (!in_array($f['tipo'], ['bono', 'tarifa_plana'], true)) {
+            return crearParteFm($f);
+        }
         $abiertos = [];
         try {
             foreach (lineasFm($fichajeId) as $l) {
@@ -306,7 +413,7 @@ function anotarEnFm(int $fichajeId): ?string
                         'fecha'       => substr($f['inicio'], 0, 10),
                         'horas'       => $minutos / 60,
                         'tecnico'     => $f['fm_tecnico'],
-                        'descripcion' => trim(implode("\n", array_filter([$f['proyecto'], $f['descripcion']]))) ?: 'Asistencia técnica',
+                        'descripcion' => fmDescripcion($f),
                         'tipo'        => $l['tipo_actuacion'],
                     ], $l['estado'] === 'enviando' ? (int) $l['ultima_linea'] : null, fn (int $ultima) => query(
                         "INSERT INTO fm_lineas (fichaje_id, bono_id, fm_registro, numero, minutos, ultima_linea, estado) VALUES (:f, :b, :r, :n, :m, :u, 'enviando')

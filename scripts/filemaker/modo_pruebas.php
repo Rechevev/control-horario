@@ -67,7 +67,7 @@ if (!FileMaker::configurado()) {
 $pruebas = DB_NAME . '_pruebas';
 try {
     // Primero, que la cuenta entre en todas las copias que usa la app
-    foreach (['clientes' => 'ClienteLista', 'bonos' => 'BonosDeClientes', 'albaran' => 'Albaranes', 'tarifasplanas' => 'TarifasPlanas', 'movim' => null, 'gtarifas' => null] as $archivo => $presentacion) {
+    foreach (['clientes' => 'ClienteLista', 'bonos' => 'BonosDeClientes', 'albaran' => 'Albaranes', 'tarifasplanas' => 'TarifasPlanas', 'partes' => 'Partes_AppleSAT', 'movim' => null, 'gtarifas' => null] as $archivo => $presentacion) {
         try {
             $fm = FileMaker::desdeConfig($archivo . '_pruebas');
             $presentacion ? $fm->total($presentacion) : $fm->presentaciones();

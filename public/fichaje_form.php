@@ -81,6 +81,7 @@ if (isPost()) {
         $cobro = $editar || !$fin ? null : detectarCobro($clienteId);      // al añadirlo se mira en FileMaker
         $tipo = tipoPost($clienteId, $editar);
         if ($editar && fichajeAnotado((int) $f['id']) && ($tipo !== $f['tipo'] || $clienteId !== (int) $f['cliente_id'] || !$fin
+            || (int) $v['usuario_id'] !== (int) $f['usuario_id'] || substr($inicio, 0, 10) !== substr($f['inicio'], 0, 10)
             || segundosFacturables(strtotime($fin) - strtotime($inicio)) !== segundosFacturables(strtotime($f['fin']) - strtotime($f['inicio'])))) {
             flash('warning', AVISO_ANOTADO);
             redirect('fichaje_form.php?id=' . (int) $f['id']);

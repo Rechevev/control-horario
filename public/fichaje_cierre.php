@@ -115,7 +115,12 @@ if (isPost()) {
         $decision = '';
     }
     $actuacion = in_array(input('actuacion'), FM_ACTUACIONES, true) ? input('actuacion') : $actuacion;
-    if ($escribe && in_array($tipo, ['bono', 'tarifa_plana'], true) && !$errores) {
+    // Se crea su parte en FileMaker, salvo que ya conste como facturado
+    $vaParte = $escribe && $esParte && !($tipo === 'facturable' && $f['facturado']);
+    if ($vaParte && $avisoFm !== null) {
+        $errores['tipo'] = 'No se puede crear el parte sin leer antes el cliente en FileMaker. El tiempo ya está guardado: puedes cerrarla más tarde.';
+    }
+    if ($escribe && ($vaParte || in_array($tipo, ['bono', 'tarifa_plana'], true)) && !$errores) {
         if ($pedirTecnico) {
             $tecnico = mb_strtoupper(input('fm_tecnico'));
             if ($err = $tecnico === '' ? 'Indica el id de técnico, por ejemplo E4.' : validarTecnico($tecnico, $dueno)) {
@@ -169,8 +174,10 @@ if (isPost()) {
         flash('success', 'Intervención cerrada como ' . mb_strtolower(TIPOS_FICHAJE[$tipo])
             . ($partes ? ': ' . implode(' y ', $partes) : '') . '.'
             . ($falta > 0 ? ' Se facturan aparte ' . horasMin($falta) . '.' : ''));
-        if ($escribe && in_array($tipo, ['bono', 'tarifa_plana'], true)) {
-            if ($tipo === 'tarifa_plana') {
+        if ($vaParte || ($escribe && in_array($tipo, ['bono', 'tarifa_plana'], true))) {
+            if ($vaParte) {
+                prepararParte($id);
+            } elseif ($tipo === 'tarifa_plana') {
                 query('UPDATE fm_lineas SET fm_registro = :r, numero = :n, tipo_actuacion = :a WHERE fichaje_id = :f AND bono_id = 0',
                     [':r' => $elegida['registro'], ':n' => $elegida['numero'], ':a' => $actuacion, ':f' => $id]);
             }
@@ -178,7 +185,7 @@ if (isPost()) {
                 flash('warning', $aviso);
                 redirect('fichaje_cierre.php?' . http_build_query(['id' => $id, 'volver' => $volver, 'tipo' => $tipo]));
             }
-            flash('success', 'Horas anotadas en FileMaker.');
+            $vaParte || flash('success', 'Horas anotadas en FileMaker.');
             redirect($volver);
         }
         // Si se ha creado un bono, se enseña su albarán
@@ -208,7 +215,7 @@ $acabado = $fm && !$cobro['bonos'] && !$cobro['tarifa']
     ? query('SELECT codigo FROM bonos b WHERE cliente_id = :c AND ' . sqlBonoValido('b') . ' ORDER BY ' . sqlUltimoBono('b') . ' LIMIT 1', [':c' => $cid])->fetchColumn() : false;
 $explica = [
     'facturable'   => $fm && !$cobro['bonos'] && !$cobro['tarifa'] && $avisoFm === null && !$avisoTarifa
-                      ? 'No tiene bono ni tarifa plana: va como parte y queda pendiente de facturar.' : 'Queda pendiente de facturar.',
+                      ? 'No tiene bono ni tarifa plana: ' . ($escribe && !$f['facturado'] ? 'se crea su parte en FileMaker, pendiente de facturar.' : 'va como parte y queda pendiente de facturar.') : 'Queda pendiente de facturar.',
     'garantia'     => $fm ? 'Sin coste para el cliente. No gasta horas de bono ni de tarifa plana.' : 'Cuenta como tiempo trabajado, sin coste para el cliente.',
     'tarifa_plana' => $tarifa,
     'bono'         => $habia > 0 ? 'Tenía ' . horasMin($habia) . ' antes de esta intervención.'
@@ -285,7 +292,7 @@ require __DIR__ . '/../templates/header.php';
       <div class="opciones">
         <label class="opcion">
           <input type="radio" name="con_parte" value="1" required <?= $conParte === '1' ? 'checked' : '' ?>>
-          <span><strong>Sí, que quede reflejado</strong><small>Facturado, en garantía y con total 0. De momento se apunta aquí: aún no se crea en FileMaker.</small></span>
+          <span><strong>Sí, que quede reflejado</strong><small>Facturado, en garantía y con total 0.<?= $escribe ? '' : ' Queda apuntado aquí; créalo en FileMaker.' ?></small></span>
         </label>
         <label class="opcion">
           <input type="radio" name="con_parte" value="0" required <?= $conParte === '0' ? 'checked' : '' ?>>
@@ -318,7 +325,7 @@ require __DIR__ . '/../templates/header.php';
     </fieldset>
     <?php endif; ?>
     <?php if ($pedirTecnico): ?>
-    <fieldset class="panel-campo ancho" data-panel="tarifa_plana bono">
+    <fieldset class="panel-campo ancho" data-panel="tarifa_plana bono<?= $f['facturado'] ? '' : ' facturable' ?> garantia" data-parte>
       <div class="field">
         <label for="fm_tecnico"><?= $dueno === currentUserId() ? 'Tu id de técnico' : 'Id de técnico de ' . e(userOptions(false)[$dueno] ?? '') ?> en FileMaker</label>
         <input id="fm_tecnico" name="fm_tecnico" value="<?= e((string) $tecnico) ?>" maxlength="5" placeholder="Sin indicar" required autocomplete="off">
@@ -380,7 +387,7 @@ require __DIR__ . '/../templates/header.php';
 
     <fieldset class="panel-campo" data-panel="facturable<?= $preguntar ? ' bono' : '' ?>" data-decision="aparte">
       <div class="field">
-        <label for="coste_hora">Coste por hora <span class="muted">(opcional)</span></label>
+        <label for="coste_hora">Coste por hora <span class="muted">(opcional<?= $escribe ? '; vacío, el de FileMaker' : '' ?>)</span></label>
         <div class="input-suffix"><input id="coste_hora" name="coste_hora" value="<?= e($costeTxt) ?>" inputmode="decimal" placeholder="0,00"><span>€/h</span></div>
         <?php if (isset($errores['coste'])): ?><small class="error"><?= e($errores['coste']) ?></small><?php endif; ?>
       </div>

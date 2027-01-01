@@ -34,7 +34,8 @@ $offset       = ($pagina - 1) * $porPag;
 $filas = query(
     "SELECT f.id, f.inicio, f.fin, f.motivo, f.descripcion, f.coste_hora, f.facturado, f.tipo, f.exceso_aparte, f.con_parte,
             c.nombre AS cliente, p.nombre AS proyecto, u.nombre AS propietario,
-            " . sqlMinutosBono('f') . " AS min_bono," . (fmEscribe() ? sqlPorAnotar('f') : '0') . " AS por_anotar,
+            " . sqlMinutosBono('f') . " AS min_bono,
+            (SELECT l.numero FROM fm_lineas l WHERE l.fichaje_id = f.id AND l.bono_id = 0 AND l.estado = 'hecha') AS num_fm," . (fmEscribe() ? sqlPorAnotar('f') : '0') . " AS por_anotar,
             $seg AS segundos
      " . SQL_FICHAJES_FROM . "
       WHERE $where
@@ -175,7 +176,8 @@ require __DIR__ . '/../templates/header.php';
           <td class="right nowrap"><?= ($imp = importeAFacturar($r)) !== null ? e(dinero($imp)) : '<span class="muted">—</span>' ?></td>
           <td><div class="cobro">
             <?php if ($r['tipo'] !== 'facturable'): ?><?= badgeTipo($r['tipo']) ?><?php endif; ?>
-            <?php if ($r['tipo'] === 'garantia' && $r['con_parte'] !== null): ?><small class="muted"><?= $r['con_parte'] ? 'Con parte' : 'Sin parte' ?></small><?php endif; ?>
+            <?php if ($r['num_fm'] && in_array($r['tipo'], ['facturable', 'garantia'], true)): ?><small class="muted nowrap">Parte <?= e($r['num_fm']) ?></small>
+            <?php elseif ($r['tipo'] === 'garantia' && $r['con_parte'] !== null): ?><small class="muted"><?= $r['con_parte'] ? 'Con parte' : 'Sin parte' ?></small><?php endif; ?>
             <?php $extra = segundosAFacturar($r); if ($r['tipo'] === 'bono' && $extra > 0 && !$r['exceso_aparte'] && !$r['facturado']): ?>
               <a class="link-aviso" href="fichaje_cierre.php?<?= e(http_build_query(['id' => $r['id'], 'volver' => $volver])) ?>">Faltan <?= e(horasMin($extra / 60)) ?> de bono</a>
             <?php elseif ($r['tipo'] === 'facturable' || $extra > 0): ?>

@@ -102,7 +102,7 @@ foreach (['TipoAsistencia', 'Sede'] as $campo) {
 foreach (['CON «DOMICILIO» EN EL TIPO DE ASISTENCIA' => $domicilio, 'CON SALIDA (numeroSalidasTaller mayor que 0)' => $salidas] as $que => $lista) {
     echo "\n=== PARTES $que: los " . count($lista) . " más recientes, hasta 500 ===\n";
     foreach ($lista ? ['TipoAsistencia', 'numeroSalidasTaller', 'SalidaTaller', 'totalSalidaTaller', 'Sede'] : [] as $campo) {
-        $valores = array_count_values(array_map(fn ($r) => mb_substr(trim((string) ($r['fieldData'][$campo] ?? '')), 0, 40), $lista));
+        $valores = array_count_values(array_map(fn ($r) => mb_substr(preg_replace('/\s+/u', ' ', trim((string) ($r['fieldData'][$campo] ?? ''))), 0, 60), $lista));
         arsort($valores);
         $muestra = [];
         foreach (array_slice($valores, 0, 8, true) as $v => $n) {

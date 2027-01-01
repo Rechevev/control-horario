@@ -25,7 +25,7 @@ if (!FileMaker::configurado()) {
 defined('APP_TZ') && date_default_timezone_set(APP_TZ);
 
 const TECNICO = 'E4';
-const ASISTENCIA = 'CONTROL REMOTO';
+const ASISTENCIA = FM_ASISTENCIA['remoto'];
 /** Campos que se pueden enseñar: cifras y opciones. */
 const A_LA_VISTA = ['_PK_IDParte', 'TipoAsistencia', 'Sede', 'idTecnico', 'Garantia', 'isFacturado', 'fechaRecepcion', 'FechaCierre', 'Horas', 'PrecioXHora',
     'ImporteHoras', 'SalidaTaller', 'numeroSalidasTaller', 'totalSalidaTaller', 'IVA_Tipo', 'IVA_Importe', 'ImporteTotal_SinIVA', 'ImporteTotal_ConIVA'];
@@ -75,19 +75,10 @@ try {
     echo "=== PARTE HECHO A MANO (modelo) ===\n";
     $ver($modelo['fieldData']);
 
-    // «Asistencia en domicilio», escrito como ya esté en FileMaker para no crear otra variante
-    $tipos = array_count_values(array_filter(array_map(fn ($r) => trim((string) $r['fieldData']['TipoAsistencia']),
-        $partes->buscar(FM_PARTES_PRESENTACION, ['TipoAsistencia' => '*domicilio*'], '_PK_IDParte'))));
-    arsort($tipos);
-    $domicilio = (string) array_key_first($tipos);
     foreach (['FACTURABLE' => [false, null], 'EN GARANTÍA' => [true, null], 'A DOMICILIO' => [false, 30.0]] as $que => [$garantia, $salida]) {
         echo "\n=== PARTE $que ===\n";
-        if ($salida !== null && $domicilio === '') {
-            resultado(false, 'Ningún parte tiene un tipo de asistencia con «domicilio». Este no se ha creado.');
-            continue;
-        }
         $d = ['cliente' => (int) $modelo['fieldData']['_FK_IDCliente'], 'fecha' => date('Y-m-d'), 'cierre' => date('Y-m-d'), 'horas' => 1.5, 'tecnico' => TECNICO,
-              'motivo' => 'Prueba de la aplicación: motivo', 'trabajo' => "Prueba de la aplicación: trabajo ($que)", 'asistencia' => $salida === null ? ASISTENCIA : $domicilio, 'sede' => 'SADAR',
+              'motivo' => 'Prueba de la aplicación: motivo', 'trabajo' => "Prueba de la aplicación: trabajo ($que)", 'asistencia' => $salida === null ? ASISTENCIA : FM_ASISTENCIA['domicilio'], 'sede' => 'SADAR',
               'garantia' => $garantia, 'precio' => null, 'salida' => $salida];
         $ultimo = null;
         $id = fmCrearParte($partes, $d, null, function (int $u) use (&$ultimo): void {
@@ -102,6 +93,12 @@ try {
             $r = $partes->registro(FM_PARTES_PRESENTACION, $id);
             $c = $r['fieldData'];
             echo "  (El importe no cuadraba al crearlo; se ha guardado otra vez.)\n";
+            if ($salida !== null && !fmParteCuadra($r, $garantia)) {
+                $partes->editar(FM_PARTES_PRESENTACION, $id, ['totalSalidaTaller' => $salida]);
+                $r = $partes->registro(FM_PARTES_PRESENTACION, $id);
+                $c = $r['fieldData'];
+                echo "  (Seguía sin cuadrar; se ha escrito totalSalidaTaller.)\n";
+            }
         }
         $ver($c);
         resultado((int) $c['_PK_IDParte'] > 0, 'Número de parte: ' . valor($c['_PK_IDParte']));

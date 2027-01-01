@@ -31,6 +31,8 @@ const FM_HORAS_TARIFA = 10;                         // el único con precio de t
 const FM_PORTAL_ALBARAN = 'albaranes_DetalleALBARANES';
 const FM_GUION_ALBARAN = 'App_LineaAlbaran';        // archivo albaran: producto, unidades y concepto
 const FM_PARTES_PRESENTACION = 'Partes_AppleSAT';
+/** TipoAsistencia de cada lugar (claves de LUGARES_PARTE), escrito como en los partes de FileMaker. */
+const FM_ASISTENCIA = ['remoto' => 'CONTROL REMOTO', 'taller' => 'Laboratorio', 'domicilio' => 'ASISTENCIA EN DOMICILIO'];
 
 // --- FileMaker, sin MySQL ------------------------------------------------------
 

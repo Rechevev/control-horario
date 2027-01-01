@@ -254,7 +254,8 @@ function filtrosFichajes(): array
         'q'         => trim((string) ($_GET['q'] ?? '')),
         'cliente'   => intParam($_GET, 'cliente'),
         'facturado' => in_array($_GET['facturado'] ?? '', ['si', 'no'], true) ? $_GET['facturado'] : '',
-        'tipo'      => is_string($_GET['tipo'] ?? null) && isset(TIPOS_FICHAJE[$_GET['tipo']]) ? $_GET['tipo'] : '',
+        'tipo'      => is_string($_GET['tipo'] ?? null) && in_array($_GET['tipo'], ['facturable', 'garantia'], true) ? $_GET['tipo'] : '',
+        'destino'   => is_string($_GET['destino'] ?? null) && isset(DESTINOS_FICHAJE[$_GET['destino']]) ? $_GET['destino'] : '',
     ];
     if (isset($_GET['desde']) && $_GET['desde'] === '') {
         $filtros['desde'] = null;            // "desde" vacío a propósito = sin límite
@@ -276,8 +277,11 @@ function filtrosFichajes(): array
         $params[':facturado'] = $filtros['facturado'] === 'si' ? 1 : 0;
     }
     if ($filtros['tipo'] !== '') {
-        $where .= ' AND f.tipo = :tipo';
-        $params[':tipo'] = $filtros['tipo'];
+        $where .= $filtros['tipo'] === 'garantia' ? " AND f.tipo = 'garantia'" : " AND f.tipo <> 'garantia'";
+    }
+    if ($filtros['destino'] !== '') {
+        $where .= ' AND ' . sqlDestino('f') . ' = :destino';
+        $params[':destino'] = $filtros['destino'];
     }
     if ($filtros['q'] !== '') {
         $like = '%' . addcslashes($filtros['q'], '%_\\') . '%';

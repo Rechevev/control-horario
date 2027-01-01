@@ -32,7 +32,7 @@ $pagina       = min(intParam($_GET, 'pagina') ?? 1, $totalPaginas);
 $offset       = ($pagina - 1) * $porPag;
 
 $filas = query(
-    "SELECT f.id, f.inicio, f.fin, f.motivo, f.descripcion, f.coste_hora, f.facturado, f.tipo, f.exceso_aparte,
+    "SELECT f.id, f.inicio, f.fin, f.motivo, f.descripcion, f.coste_hora, f.facturado, f.tipo, f.exceso_aparte, f.con_parte,
             c.nombre AS cliente, p.nombre AS proyecto, u.nombre AS propietario,
             " . sqlMinutosBono('f') . " AS min_bono," . (fmEscribe() ? sqlPorAnotar('f') : '0') . " AS por_anotar,
             $seg AS segundos
@@ -87,7 +87,15 @@ require __DIR__ . '/../templates/header.php';
       <label for="tipo">Tipo</label>
       <select id="tipo" name="tipo">
         <option value="">Todos</option>
-        <?php foreach (TIPOS_FICHAJE as $k => $nombre): ?><option value="<?= e($k) ?>" <?= $flt['tipo'] === $k ? 'selected' : '' ?>><?= e($nombre) ?></option><?php endforeach; ?>
+        <option value="facturable" <?= $flt['tipo'] === 'facturable' ? 'selected' : '' ?>>Facturable</option>
+        <option value="garantia" <?= $flt['tipo'] === 'garantia' ? 'selected' : '' ?>>Garantía</option>
+      </select>
+    </div>
+    <div class="field">
+      <label for="destino">Destino</label>
+      <select id="destino" name="destino">
+        <option value="">Todos</option>
+        <?php foreach (DESTINOS_FICHAJE as $k => $nombre): ?><option value="<?= e($k) ?>" <?= $flt['destino'] === $k ? 'selected' : '' ?>><?= e($nombre) ?></option><?php endforeach; ?>
       </select>
     </div>
     <div class="field grow"><label for="q">Buscar</label><input type="search" id="q" name="q" value="<?= e($flt['q']) ?>" placeholder="Cliente, proyecto o descripción…"></div>
@@ -110,7 +118,7 @@ require __DIR__ . '/../templates/header.php';
         <input type="date" name="fecha" value="<?= e($flt['hasta'] ?? date('Y-m-d')) ?>" aria-label="Día a exportar">
         <button class="btn btn-sm"><?= icon('calendar') ?> Outlook</button>
       </form>
-      <a href="<?= e('exportar_csv.php?' . http_build_query(array_diff_key($_GET, ['pagina' => 1]))) ?>" class="btn btn-sm"><?= icon('download') ?> CSV</a>
+      <a href="<?= e('exportar_csv.php?' . http_build_query(array_diff_key($_GET, ['pagina' => 1]))) ?>" class="btn btn-sm" title="Descarga para Excel las intervenciones que cumplen estos filtros"><?= icon('download') ?> Descargar tabla</a>
       <a href="fichaje_form.php" class="btn btn-sm btn-primary"><?= icon('plus') ?> Añadir a mano</a>
     </div>
   </div>
@@ -167,6 +175,7 @@ require __DIR__ . '/../templates/header.php';
           <td class="right nowrap"><?= ($imp = importeAFacturar($r)) !== null ? e(dinero($imp)) : '<span class="muted">—</span>' ?></td>
           <td><div class="cobro">
             <?php if ($r['tipo'] !== 'facturable'): ?><?= badgeTipo($r['tipo']) ?><?php endif; ?>
+            <?php if ($r['tipo'] === 'garantia' && $r['con_parte'] !== null): ?><small class="muted"><?= $r['con_parte'] ? 'Con parte' : 'Sin parte' ?></small><?php endif; ?>
             <?php $extra = segundosAFacturar($r); if ($r['tipo'] === 'bono' && $extra > 0 && !$r['exceso_aparte'] && !$r['facturado']): ?>
               <a class="link-aviso" href="fichaje_cierre.php?<?= e(http_build_query(['id' => $r['id'], 'volver' => $volver])) ?>">Faltan <?= e(horasMin($extra / 60)) ?> de bono</a>
             <?php elseif ($r['tipo'] === 'facturable' || $extra > 0): ?>

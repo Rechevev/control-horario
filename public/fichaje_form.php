@@ -117,6 +117,9 @@ if (isPost()) {
         if ($cobro && tieneAmbos($cobro) && $tipo !== 'garantia') {
             redirect("fichaje_cierre.php?id=$id&volver=fichajes.php");      // tiene bono y tarifa plana: hay que elegir
         }
+        if (fmActivo() && $fin && $tipo === 'garantia' && ($f['con_parte'] ?? null) === null) {
+            redirect("fichaje_cierre.php?id=$id&volver=fichajes.php");      // falta decidir si lleva parte
+        }
         if (fmEscribe() && $fin && in_array($tipo, ['bono', 'tarifa_plana'], true) && !fichajeAnotado($id)) {
             redirect("fichaje_cierre.php?id=$id&volver=fichajes.php");      // falta anotarlo en FileMaker
         }

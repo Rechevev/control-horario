@@ -97,6 +97,7 @@ CREATE TABLE IF NOT EXISTS fichajes (
   proyecto_id     INT UNSIGNED NULL,
   tipo            ENUM('facturable','garantia','tarifa_plana','bono') NOT NULL DEFAULT 'facturable',
   exceso_aparte   TINYINT(1) NOT NULL DEFAULT 0,
+  con_parte       TINYINT(1) NULL,
   motivo          VARCHAR(500) NULL,
   descripcion     TEXT NULL,
   inicio          DATETIME NOT NULL,

@@ -62,6 +62,7 @@ $importeTxt = decimalInput(importeUltimoBono($cid));
 $costeTxt = decimalInput($f['coste_hora']);
 $motivo = (string) $f['motivo'];
 $trabajo = (string) $f['descripcion'];
+$conParte = $f['con_parte'] === null ? '' : (string) $f['con_parte'];      // solo garantía: '1', '0' o sin decidir
 
 if (isPost()) {
     $tipo = input('tipo');
@@ -70,6 +71,10 @@ if (isPost()) {
     $costeTxt = input('coste_hora', $costeTxt);
     $motivo = input('motivo');
     $trabajo = input('descripcion');
+    $conParte = in_array(input('con_parte'), ['0', '1'], true) ? input('con_parte') : '';
+    if ($fm && $tipo === 'garantia' && $conParte === '') {
+        $errores['parte'] = 'Elige si se crea un parte.';
+    }
     if (mb_strlen($motivo) > 500) {
         $errores['motivo'] = 'El motivo es demasiado largo (500 caracteres como mucho).';
     }
@@ -116,9 +121,9 @@ if (isPost()) {
         query(
             "UPDATE fichajes
                 SET exceso_aparte = IF(tipo = :t0, exceso_aparte, 0), facturado = :fa,
-                    facturado_en = IF(:fa2 = 1, facturado_en, NULL), tipo = :t, coste_hora = :ch, motivo = :mo, descripcion = :d
+                    facturado_en = IF(:fa2 = 1, facturado_en, NULL), tipo = :t, coste_hora = :ch, con_parte = :cp, motivo = :mo, descripcion = :d
               WHERE id = :id $guard",
-            [':t0' => $tipo, ':t' => $tipo, ':ch' => $coste, ':mo' => $motivo ?: null, ':d' => $trabajo, ':id' => $id,
+            [':t0' => $tipo, ':t' => $tipo, ':ch' => $coste, ':cp' => $fm && $tipo === 'garantia' ? (int) $conParte : null, ':mo' => $motivo ?: null, ':d' => $trabajo, ':id' => $id,
              ':fa' => $fa = facturadoSegunTipo($tipo, (bool) $f['facturado'], $f), ':fa2' => $fa] + $gp
         );
         $ultimo = (int) query('SELECT COALESCE(MAX(id), 0) FROM bonos')->fetchColumn();
@@ -189,7 +194,7 @@ $acabado = $fm && !$cobro['bonos'] && !$cobro['tarifa']
 $explica = [
     'facturable'   => $fm && !$cobro['bonos'] && !$cobro['tarifa'] && $avisoFm === null && !$avisoTarifa
                       ? 'No tiene bono ni tarifa plana: va como parte y queda pendiente de facturar.' : 'Queda pendiente de facturar.',
-    'garantia'     => $fm ? 'Va como parte a coste 0. No gasta horas de bono ni de tarifa plana.' : 'Cuenta como tiempo trabajado, sin coste para el cliente.',
+    'garantia'     => $fm ? 'Sin coste para el cliente. No gasta horas de bono ni de tarifa plana.' : 'Cuenta como tiempo trabajado, sin coste para el cliente.',
     'tarifa_plana' => $tarifa,
     'bono'         => $habia > 0 ? 'Tenía ' . horasMin($habia) . ' antes de esta intervención.'
                       : ($cobro['bonos'] ? 'Su bono está agotado.' : ($acabado ? "Su último bono, el $acabado, está acabado." . ($escribe ? ' Se puede crear otro.' : '') : ($fm ? 'No tiene ningún bono abierto en FileMaker.' : 'Este cliente todavía no tiene ningún bono.'))),
@@ -259,6 +264,22 @@ require __DIR__ . '/../templates/header.php';
       <?php if (isset($errores['tipo'])): ?><small class="error"><?= e($errores['tipo']) ?></small><?php endif; ?>
     </fieldset>
 
+    <?php if ($fm): ?>
+    <fieldset class="panel-bono" data-panel="garantia">
+      <p class="pregunta">¿Crear un parte de esta garantía?</p>
+      <div class="opciones">
+        <label class="opcion">
+          <input type="radio" name="con_parte" value="1" required <?= $conParte === '1' ? 'checked' : '' ?>>
+          <span><strong>Sí, que quede reflejado</strong><small>Facturado, en garantía y con total 0. De momento se apunta aquí: aún no se crea en FileMaker.</small></span>
+        </label>
+        <label class="opcion">
+          <input type="radio" name="con_parte" value="0" required <?= $conParte === '0' ? 'checked' : '' ?>>
+          <span><strong>No, sin parte</strong><small>Solo se guarda en esta aplicación.</small></span>
+        </label>
+      </div>
+      <?php if (isset($errores['parte'])): ?><small class="error"><?= e($errores['parte']) ?></small><?php endif; ?>
+    </fieldset>
+    <?php endif; ?>
     <?php if ($pedirTecnico): ?>
     <fieldset class="panel-campo ancho" data-panel="tarifa_plana bono">
       <div class="field">

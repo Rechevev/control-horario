@@ -9,7 +9,7 @@ Control de tiempos por **cliente** y **proyecto** con temporizador, construido s
 | Pantalla | Para qué |
 |---|---|
 | **Temporizador** (`temporizador.php`) | Buscador de cliente que filtra al escribir (también por NIF, sin importar tildes) y muestra los recientes al entrar; proyecto opcional con su **total de horas** (todos los usuarios); coste/hora; trabajo realizado; check de facturado; reloj HH:MM:SS; botones Iniciar / Detener; lista de **temporizadores activos** y del trabajo de hoy. Autoguardado del formulario mientras corre. |
-| **Fichajes** (`fichajes.php`) | Listado con filtros (fechas, facturado, texto), totales de horas e importe, pendiente de facturar, marcar facturado uno a uno o en lote, exportar **CSV** y exportar un día a **Outlook (.ics)**. |
+| **Fichajes** (`fichajes.php`) | Listado con filtros (fechas, facturado, facturable o garantía, destino —parte, bono, tarifa plana o sin parte— y texto), totales de horas e importe, pendiente de facturar, marcar facturado uno a uno o en lote, **descargar la tabla** filtrada para Excel (CSV) y exportar un día a **Outlook (.ics)**. |
 | **Añadir / editar fichaje** (`fichaje_form.php`) | Para corregir horas o registrar un trabajo que no se cronometró. |
 | **Cerrar intervención** (`fichaje_cierre.php`) | Al detener el temporizador: confirma el tipo (facturable, garantía, tarifa plana o bono) y, si no quedan horas de bono, pregunta si se crea uno nuevo. Ver [Tipos, bonos y albaranes](#tipos-de-intervención-bonos-y-albaranes). |
 | **Bonos** (`bonos.php`), **Tarifas planas** (`tarifas_planas.php`), **Albaranes** (`albaranes.php`) | Saldo y partes de cada bono, partes del mes de cada tarifa plana y albaranes para imprimir. |
@@ -52,7 +52,8 @@ control-horario/
 │   ├── migracion_003_bonos.sql           ← tipos de intervención, bonos y albaranes
 │   ├── migracion_004_filemaker.sql       ← vínculo con FileMaker
 │   ├── migracion_005_filemaker_escritura.sql ← lo que la app escribe en FileMaker
-│   └── migracion_006_motivo.sql              ← motivo de la intervención (obligatoria)
+│   ├── migracion_006_motivo.sql              ← motivo de la intervención (obligatoria)
+│   └── migracion_007_parte_garantia.sql      ← si una garantía lleva parte (obligatoria)
 └── scripts/
     ├── crear_admin.php
     ├── filemaker/explorar.php  ← comprueba la conexión y lista presentaciones y campos
@@ -95,6 +96,7 @@ Los importes se calculan con las **horas facturables** de cada fichaje: mínimo 
 | **Tarifa plana** | Igual, y aparece en los partes del mes del cliente (imprimibles). |
 | **Bono de horas** | Sus horas se descuentan del bono, con la misma regla de bloques de 30 min. |
 
+- **Garantía:** al cerrarla se pregunta si se crea un parte (facturado, en garantía y con total 0) o si solo queda en la app.
 - **Motivo y trabajo:** el motivo se pide al empezar, junto al cliente, y el trabajo efectuado al cerrar. En el bono o la tarifa plana se anota el trabajo efectuado.
 - **Al fichar** solo se pregunta si es facturable o garantía. Lo facturable va al bono o a la tarifa plana del cliente; al elegirlo se mira en FileMaker qué tiene. Si no tiene nada, va como parte (facturable), y si tiene ambos, se elige al cerrar. Al detener se vuelve a mirar y se confirma; «Cobrarla de otra forma» permite una excepción.
 - **Sin FileMaker** manda el «Tipo habitual al fichar» de la ficha del cliente; en automático, bono si tiene alguno activo.
@@ -165,11 +167,12 @@ Establecer campo [ albaranes_DetalleALBARANES::Concepto ; "BONO DE " & ALBARANES
 Consignar registros/peticiones [ Con diálogo: Desactivado ]
 ```
 
-**Usar los bonos de FileMaker.** Ejecuta las migraciones 004, 005 y 006 (hacen falta aunque no uses FileMaker) y añade `const FM_BONOS = true;` en `config/config.php`:
+**Usar los bonos de FileMaker.** Ejecuta las migraciones 004 a 007 (hacen falta aunque no uses FileMaker) y añade `const FM_BONOS = true;` en `config/config.php`:
 ```bash
 /Applications/XAMPP/xamppfiles/bin/mysql -u root control_horario < sql/migracion_004_filemaker.sql
 /Applications/XAMPP/xamppfiles/bin/mysql -u root control_horario < sql/migracion_005_filemaker_escritura.sql
 /Applications/XAMPP/xamppfiles/bin/mysql -u root control_horario < sql/migracion_006_motivo.sql
+/Applications/XAMPP/xamppfiles/bin/mysql -u root control_horario < sql/migracion_007_parte_garantia.sql
 ```
 - **Vincular clientes:** *Bonos > Actualizar desde FileMaker* lee los bonos y tarifas abiertos y une los clientes que se llaman igual en los dos sitios. Los demás se unen con el **N.º de cliente en FileMaker** de su ficha (admin).
 - **Al cerrar una intervención** se lee el bono en ese momento. Saldo = `LimiteHorasBono` - `horasTotales` - horas de la app aún **por anotar** en FileMaker. Solo cuentan los bonos con `isEstadoBono = 1`. Sin conexión no se descuenta nada: el tiempo queda guardado y se cierra después.

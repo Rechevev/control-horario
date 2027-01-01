@@ -7,7 +7,7 @@
  *                        se detectan por el cliente. false: los cuatro tipos (corregir un fichaje).
  */
 $__texto = $cobroSel ? textoDestino($cobroSel) : '';
-$__gar = fmActivo() ? 'Va como parte a coste 0, aunque tenga bono o tarifa plana.' : '';
+$__gar = fmActivo() ? 'Sin coste. Al cerrar se pregunta si se crea un parte.' : '';
 $__tipos = $tipoAuto ? array_intersect_key(TIPOS_FICHAJE, ['facturable' => 1, 'garantia' => 1]) : TIPOS_FICHAJE;
 $__sel = $tipoAuto && $tipoSel !== 'garantia' ? 'facturable' : $tipoSel;
 ?>

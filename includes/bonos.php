@@ -24,6 +24,14 @@ const TIPOS_FICHAJE = [
     'bono'         => 'Bono de horas',
 ];
 
+/** Adónde va cada intervención: para filtrar y descargar la tabla. */
+const DESTINOS_FICHAJE = [
+    'parte'        => 'Parte',
+    'bono'         => 'Bono',
+    'tarifa_plana' => 'Tarifa plana',
+    'ninguno'      => 'Sin parte',
+];
+
 // Se pueden cambiar definiendo estas constantes en config.php
 defined('BONO_HORAS')     || define('BONO_HORAS', 10);
 defined('EMPRESA_NOMBRE') || define('EMPRESA_NOMBRE', '');   // cabecera del albarán
@@ -99,6 +107,13 @@ function marcarFacturado(int $fichajeId, bool $valor): bool
           WHERE f.id = :id AND ' . sqlEsFacturable('f') . " $guard",
         [':v' => (int) $valor, ':v2' => (int) $valor, ':id' => $fichajeId] + $gp
     )->rowCount() > 0;
+}
+
+/** Destino de un fichaje (SQL), con las claves de DESTINOS_FICHAJE. Una garantía solo va a parte si se pidió al cerrarla. */
+function sqlDestino(string $alias = 'f'): string
+{
+    return "(CASE WHEN $alias.tipo IN ('bono', 'tarifa_plana') THEN $alias.tipo
+              WHEN $alias.tipo = 'garantia' AND COALESCE($alias.con_parte, 0) = 0 THEN 'ninguno' ELSE 'parte' END)";
 }
 
 // --- Tipo propuesto para cada cliente -----------------------------------------

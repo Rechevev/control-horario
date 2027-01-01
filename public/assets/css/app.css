@@ -414,6 +414,9 @@ input:disabled { background: var(--surface-2); color: var(--muted); }
 .opcion input { width: 17px; height: 17px; margin: 3px 0 0; flex: none; accent-color: var(--primary); }
 .opcion span { display: flex; flex-direction: column; }
 .opcion small { color: var(--muted); }
+.otras { margin-top: 10px; }
+.otras summary { cursor: pointer; color: var(--muted); font-size: 13px; padding: 4px 0; }
+.otras .opciones { margin-top: 8px; }
 .panel-bono { padding: 16px !important; border-radius: 11px; background: var(--surface-2); border: 1px solid var(--border) !important; }
 .reparto { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; }
 .reparto li { display: flex; justify-content: space-between; gap: 12px; font-size: 14px; }

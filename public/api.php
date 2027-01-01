@@ -3,6 +3,7 @@
  * Endpoints JSON para el temporizador (buscador de clientes/proyectos y ping).
  *   api.php?accion=clientes&q=texto
  *   api.php?accion=proyectos&cliente_id=5
+ *   api.php?accion=cobro&cliente_id=5   (mira en FileMaker si tiene bono o tarifa plana)
  *   api.php?accion=conexion&id=5 | &fichaje=8   (¿ha terminado ya la conexión de AnyDesk?)
  *   api.php?accion=ping           (mantiene viva la sesión con un temporizador abierto)
  */
@@ -29,7 +30,7 @@ function conCobro(array $clientes): array
     foreach ($clientes as &$c) {
         $cobro = cobroCliente((int) $c['id']);
         $c['tipo']  = $cobro['tipo'];
-        $c['saldo'] = textoSaldo($cobro);
+        $c['saldo'] = textoDestino($cobro);
     }
     return $clientes;
 }
@@ -83,6 +84,15 @@ switch ($_GET['accion'] ?? '') {
             $p['coste']    = decimalInput($p['coste_hora']);
         }
         json(['items' => $filas]);
+
+    case 'cobro':
+        $cid = intParam($_GET, 'cliente_id');
+        if (!$cid || !cliente($cid)) {
+            json(['error' => 'Cliente no válido']);
+        }
+        session_write_close();      // FileMaker puede tardar: que no bloquee el resto de páginas
+        $cobro = detectarCobro($cid);
+        json(['tipo' => $cobro['tipo'], 'texto' => $cobro['aviso'] ?? textoDestino($cobro), 'aviso' => $cobro['aviso'] !== null]);
 
     case 'conexion':
         $fid = intParam($_GET, 'fichaje');

@@ -94,7 +94,8 @@ Los importes se calculan con las **horas facturables** de cada fichaje: mínimo 
 | **Tarifa plana** | Igual, y aparece en los partes del mes del cliente (imprimibles). |
 | **Bono de horas** | Sus horas se descuentan del bono, con la misma regla de bloques de 30 min. |
 
-- **Tipo propuesto:** el de la ficha del cliente («Tipo habitual al fichar»). En automático es bono si el cliente tiene alguno activo y, si no, facturable. Al detener se confirma o se cambia.
+- **Al fichar** solo se pregunta si es facturable o garantía. Lo facturable va al bono o a la tarifa plana del cliente; al elegirlo se mira en FileMaker qué tiene. Si no tiene nada, va como parte (facturable), y si tiene ambos, se elige al cerrar. Al detener se vuelve a mirar y se confirma; «Cobrarla de otra forma» permite una excepción.
+- **Sin FileMaker** manda el «Tipo habitual al fichar» de la ficha del cliente; en automático, bono si tiene alguno activo.
 - **Bono que se acaba:** las horas van siempre al último bono abierto del cliente. Si faltan, se pregunta: **crear un bono nuevo** con su albarán, que recibe el resto, o **facturar aparte** la diferencia. Hasta decidirlo, el fichaje muestra «Faltan X h de bono» y cuenta como pendiente.
 - **Correcciones:** cambiar la hora, el tipo o el cliente de un fichaje, o borrarlo, reajusta el saldo solo.
 - **Bonos ya empezados:** en *Bonos > Nuevo bono* indica las horas ya gastadas y desmarca el albarán.
@@ -149,6 +150,8 @@ const FM_CLAVE    = '…';
 Sin nombres, lista los archivos del servidor e indica en cuáles entra la cuenta. Con nombres, enseña sus presentaciones y campos. Si la solución está repartida en varios archivos, la cuenta (mismo nombre y clave, con `fmrest`) tiene que existir en cada uno que se vaya a consultar.
 
 `php scripts/filemaker/comprobar.php` lee los bonos y las tarifas planas y enseña recuentos: si `horasTotales` coincide con la suma de sus líneas, qué significan los estados, la numeración y los id de técnico. No cambia nada ni enseña nombres, descripciones o importes.
+
+**Cómo se rellenan los partes.** `php scripts/filemaker/comprobar_partes.php` mira los últimos 300 y dice qué campos llevan, según el tipo de asistencia. Solo lee y no enseña datos de clientes ni de equipos.
 
 **Probar la escritura en una copia.** `php scripts/filemaker/probar_escritura.php` crea un bono, sus líneas, su albarán y una línea de tarifa plana con las mismas funciones que la app. Antes enseña, sin datos de clientes, los importes de los últimos albaranes de bono, para compararlos con el suyo. Solo escribe en `bonos_pruebas`, `albaran_pruebas` y `tarifasplanas_pruebas`; de los originales cuenta los registros antes y después. La cuenta de la app necesita también acceso a `movim_pruebas` (líneas de los albaranes, con permiso para crear) y a `gtarifas_pruebas` (precios). Necesita en `albaran_pruebas` el guion `App_LineaAlbaran`, que se ejecuta sobre el albarán recién creado y no usa el portapapeles:
 ```

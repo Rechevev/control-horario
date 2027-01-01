@@ -29,12 +29,14 @@ $fm = fmActivo();
 $escribe = fmEscribe();
 $avisoFm = $fm ? sincronizarBonos($cid) : null;
 $dia = substr($f['inicio'], 0, 10);
+$avisoTarifa = false;
 $elegida = null;          // la última tarifa plana del cliente
 $tarifa = 'Incluida en su cuota. Se añade a sus partes del mes.';
 if ($fm && $avisoFm === null) {
     try {
         $tarifa = textoTarifa($elegida = ultimaTarifa(tarifasAbiertas($cid), $dia), $dia);
     } catch (FileMakerError) {
+        $avisoTarifa = true;
         $tarifa = 'Incluida en su cuota. No se ha podido leer su tarifa de FileMaker.';
     }
 }
@@ -44,10 +46,17 @@ $dueno = (int) $f['usuario_id'];
 $tecnico = $escribe ? fmTecnico($dueno) : null;
 $pedirTecnico = $escribe && $tecnico === null;
 $errores = [];
-// Con bono y tarifa plana a la vez no se propone ninguno: hay que elegir
+// Si no es garantía, va al bono o a la tarifa plana que tenga el cliente ahora; si tiene ambos, hay que elegir
 $cobro = cobroCliente($cid);
-$dobles = $cobro['bonos'] > 0 && $cobro['tarifa'];
-$tipo = $dobles && in_array($f['tipo'], ['bono', 'tarifa_plana'], true) && ($_GET['tipo'] ?? '') !== $f['tipo'] ? '' : $f['tipo'];
+$dobles = tieneAmbos($cobro);
+$tipo = $f['tipo'];
+if ($tipo !== 'garantia' && !$f['facturado'] && ($_GET['tipo'] ?? '') !== $tipo) {
+    $tipo = match (true) {
+        $dobles => '',
+        $tipo === 'bono' && consumosDeFichaje($id) !== [] => 'bono',        // ya tiene horas reservadas en uno
+        default => $cobro['tipo'],
+    };
+}
 $decision = $f['exceso_aparte'] ? 'aparte' : '';
 $importeTxt = decimalInput(importeUltimoBono($cid));
 $costeTxt = decimalInput($f['coste_hora']);
@@ -164,13 +173,28 @@ $pro = $f['proyecto_id'] ? proyecto((int) $f['proyecto_id']) : null;
 $prev = previsionBono($f);
 $habia = array_sum(array_column($prev['reparto'], 'saldo'));   // antes de esta intervención
 $seg = strtotime($f['fin']) - strtotime($f['inicio']);
+// Bono que la app vio abierto y ya se ha acabado: se ofrece crear otro, aunque lo propuesto sea el parte
+$acabado = $fm && !$cobro['bonos'] && !$cobro['tarifa']
+    ? query('SELECT codigo FROM bonos b WHERE cliente_id = :c AND ' . sqlBonoValido('b') . ' ORDER BY ' . sqlUltimoBono('b') . ' LIMIT 1', [':c' => $cid])->fetchColumn() : false;
 $explica = [
-    'facturable'   => 'Queda pendiente de facturar.',
+    'facturable'   => $fm && !$cobro['bonos'] && !$cobro['tarifa'] && $avisoFm === null && !$avisoTarifa
+                      ? 'No tiene bono ni tarifa plana: va como parte y queda pendiente de facturar.' : 'Queda pendiente de facturar.',
     'garantia'     => 'Cuenta como tiempo trabajado, sin coste para el cliente.',
     'tarifa_plana' => $tarifa,
     'bono'         => $habia > 0 ? 'Tenía ' . horasMin($habia) . ' antes de esta intervención.'
-                      : ($cobro['bonos'] ? 'Su bono está agotado.' : ($fm ? 'No tiene ningún bono abierto en FileMaker.' : 'Este cliente todavía no tiene ningún bono.')),
+                      : ($cobro['bonos'] ? 'Su bono está agotado.' : ($acabado ? "Su último bono, el $acabado, está acabado." . ($escribe ? ' Se puede crear otro.' : '') : ($fm ? 'No tiene ningún bono abierto en FileMaker.' : 'Este cliente todavía no tiene ningún bono.'))),
 ];
+// Se enseña lo que corresponde al cliente; el resto queda plegado, por si hay una excepción
+$principales = $fm ? array_keys(array_filter([
+    'facturable'   => !$cobro['bonos'] && !$cobro['tarifa'],
+    'tarifa_plana' => $cobro['tarifa'],
+    'bono'         => $cobro['bonos'] > 0 || $acabado,
+    'garantia'     => true,
+])) : array_keys(TIPOS_FICHAJE);
+if ($tipo !== '' && !in_array($tipo, $principales, true)) {
+    array_unshift($principales, $tipo);
+}
+$grupos = array_filter([$principales, array_diff(array_keys(TIPOS_FICHAJE), $principales)]);
 // Si el exceso ya se facturó, no hay nada que decidir
 $preguntar = $prev['falta'] > 0 && !($f['tipo'] === 'bono' && $f['facturado']);
 
@@ -194,19 +218,24 @@ require __DIR__ . '/../templates/header.php';
     <div class="alert alert-warning"><?= e($avisoFm) ?>
       <?php if (isAdmin()): ?><a href="cliente_form.php?id=<?= $cid ?>">Ficha del cliente</a><?php endif; ?></div>
   <?php endif; ?>
+  <?php if ($avisoTarifa): ?><div class="alert alert-warning">No se ha podido leer la tarifa plana de FileMaker. Comprueba la conexión antes de confirmar.</div><?php endif; ?>
   <form method="post" class="form cierre-form" id="cierre-form">
     <?= csrfField() ?>
     <fieldset>
       <legend>¿Cómo se cobra esta intervención?</legend>
       <?php if ($dobles): ?><p class="hint">Este cliente tiene bono y tarifa plana. Elige dónde se anota.</p><?php endif; ?>
+      <?php foreach ($grupos as $i => $grupo): ?>
+      <?php if ($i): ?><details class="otras"><summary>Cobrarla de otra forma</summary><?php endif; ?>
       <div class="opciones">
-        <?php foreach (TIPOS_FICHAJE as $k => $nombre): ?>
+        <?php foreach ($grupo as $k): $nombre = TIPOS_FICHAJE[$k]; ?>
           <label class="opcion">
             <input type="radio" name="tipo" value="<?= e($k) ?>" required <?= $tipo === $k ? 'checked' : '' ?>>
             <span><strong><?= e($nombre) ?></strong><small><?= e($explica[$k]) ?></small></span>
           </label>
         <?php endforeach; ?>
       </div>
+      <?php if ($i): ?></details><?php endif; ?>
+      <?php endforeach; ?>
       <?php if (isset($errores['tipo'])): ?><small class="error"><?= e($errores['tipo']) ?></small><?php endif; ?>
     </fieldset>
 

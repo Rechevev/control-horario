@@ -170,6 +170,24 @@ function tarifasAbiertas(int $clienteId): array
     ], $filas);
 }
 
+/**
+ * Mira ahora en FileMaker si el cliente tiene bono o tarifa plana. Devuelve cobroCliente()
+ * y 'aviso': por qué no se ha podido comprobar, o null. Sin FileMaker, lo que hay en la app.
+ */
+function detectarCobro(int $clienteId): array
+{
+    $aviso = null;
+    if (fmActivo() && ($aviso = sincronizarBonos($clienteId)) === null) {
+        try {
+            tarifasAbiertas($clienteId);
+        } catch (FileMakerError $ex) {
+            error_log('FileMaker: ' . $ex->getMessage());
+            $aviso = 'No se ha podido leer la tarifa plana de FileMaker.';
+        }
+    }
+    return cobroCliente($clienteId) + ['aviso' => $aviso];
+}
+
 /** La última tarifa plana que ya había empezado ese día (AAAA-MM-DD), o la última si ninguna. */
 function ultimaTarifa(array $tarifas, string $dia): ?array
 {

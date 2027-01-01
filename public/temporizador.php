@@ -80,11 +80,9 @@ if ($cx) {
         $form['cliente_nombre'] = $habitual['nombre'];
     }
 }
-$tipoSel  = $form['tipo'];
 $cobroSel = (int) $form['cliente_id'] ? cobroCliente((int) $form['cliente_id']) : [];
-if ($tipoSel === '' && $cobroSel) {
-    $tipoSel = $cobroSel['tipo'];
-}
+$tipoAuto = true;         // solo se pregunta facturable o garantía; el resto se detecta
+$tipoSel  = $form['tipo'] === 'garantia' ? 'garantia' : ($cobroSel['tipo'] ?? '');
 $cxFichaje = $enMarcha ? conexionesDeFichaje((int) $f['id']) : ['total' => 0, 'fin' => null];
 $pendientes = conexionesPendientes($uid);
 

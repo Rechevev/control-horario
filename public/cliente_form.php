@@ -39,7 +39,7 @@ if (isPost() && input('accion') !== 'borrar') {
     $c['nif'] = mb_strtoupper(str_replace([' ', '-', '.'], '', $c['nif']));
     if (isAdmin()) {
         $c['activo'] = isset($_POST['activo']) ? 1 : 0;
-        $c['tipo_habitual'] = isset(TIPOS_FICHAJE[input('tipo_habitual')]) ? input('tipo_habitual') : null;
+        $c['tipo_habitual'] = fmActivo() ? $c['tipo_habitual'] : (isset(TIPOS_FICHAJE[input('tipo_habitual')]) ? input('tipo_habitual') : null);
         $cuota = parseDecimal(input('cuota_mensual'));
         if ($cuota === false) {
             $errores['cuota_mensual'] = 'Escribe un importe válido, por ejemplo 120,00.';
@@ -149,7 +149,7 @@ require __DIR__ . '/../templates/header.php';
     </div>
     <?php if (isAdmin()): ?>
       <div class="grid-2">
-        <div class="field">
+        <?php if (!fmActivo()): ?><div class="field">
           <label for="tipo_habitual">Tipo habitual al fichar</label>
           <select id="tipo_habitual" name="tipo_habitual">
             <option value="">Automático (bono si tiene, si no facturable)</option>
@@ -157,7 +157,7 @@ require __DIR__ . '/../templates/header.php';
               <option value="<?= e($k) ?>" <?= $c['tipo_habitual'] === $k ? 'selected' : '' ?>><?= e($nombre) ?></option>
             <?php endforeach; ?>
           </select>
-        </div>
+        </div><?php endif; ?>
         <div class="field">
           <label for="cuota_mensual">Cuota mensual <span class="muted">(tarifa plana)</span></label>
           <div class="input-suffix"><input id="cuota_mensual" name="cuota_mensual" value="<?= e(decimalInput($c['cuota_mensual'])) ?>" inputmode="decimal" placeholder="0,00"><span>€</span></div>

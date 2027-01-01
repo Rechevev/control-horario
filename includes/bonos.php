@@ -103,11 +103,15 @@ function marcarFacturado(int $fichajeId, bool $valor): bool
 
 // --- Tipo propuesto para cada cliente -----------------------------------------
 
-/** Tipo que se propone (SQL): el de su ficha y, si es automático, bono si ha tenido alguno. */
+/**
+ * Tipo que corresponde a un cliente (SQL): bono si tiene alguno abierto, tarifa plana si la tiene
+ * y, si no, facturable. Sin FileMaker manda antes el tipo habitual de su ficha.
+ */
 function sqlTipoSugerido(string $alias = 'c'): string
 {
-    return "COALESCE($alias.tipo_habitual, IF(EXISTS (SELECT 1 FROM bonos bs WHERE bs.cliente_id = $alias.id AND bs.activo = 1 AND " . sqlBonoValido('bs') . "), 'bono', "
-        . (fmActivo() ? "IF($alias.fm_tarifa = 1, 'tarifa_plana', 'facturable')" : "'facturable'") . '))';
+    $bono = "EXISTS (SELECT 1 FROM bonos bs WHERE bs.cliente_id = $alias.id AND bs.activo = 1 AND " . sqlBonoValido('bs') . ')';
+    return fmActivo() ? "IF($bono, 'bono', IF($alias.fm_tarifa = 1, 'tarifa_plana', 'facturable'))"
+        : "COALESCE($alias.tipo_habitual, IF($bono, 'bono', 'facturable'))";
 }
 
 /** Orden (SQL) del último bono al primero: por número en FileMaker y por fecha en los de la app. */
@@ -142,18 +146,32 @@ function cobroCliente(int $clienteId): array
             'tarifa' => fmActivo() && ($r['fm_tarifa'] ?? 0)];
 }
 
-/** Texto de ayuda junto al tipo: "Le quedan 3,5 h de bono". */
-function textoSaldo(array $cobro): string
+/** ¿Tiene bono y tarifa plana? Entonces hay que preguntar a cuál va. */
+function tieneAmbos(array $cobro): bool
 {
-    return $cobro['bonos'] === 0 ? '' : ($cobro['saldo'] > 0 ? 'Le quedan ' . horasMin($cobro['saldo']) . ' de bono.' : 'Su bono está agotado.')
-        . ($cobro['tarifa'] ? ' También tiene tarifa plana: se elige al cerrar.' : '');
+    return $cobro['bonos'] > 0 && $cobro['tarifa'];
 }
 
-/** Tipo recibido por POST; si falta o no es válido, el propuesto para el cliente. */
-function tipoPost(int $clienteId): string
+/** Adónde va una intervención facturable del cliente: "Va a su bono: le quedan 3,5 h." */
+function textoDestino(array $cobro): string
+{
+    return match (true) {
+        tieneAmbos($cobro) => 'Tiene bono y tarifa plana: se elige al cerrar la intervención.',
+        $cobro['tipo'] === 'bono' => 'Va a su bono: ' . ($cobro['saldo'] > 0 ? 'le quedan ' . horasMin($cobro['saldo']) . '.' : 'está agotado.'),
+        $cobro['tipo'] === 'tarifa_plana' => 'Va a su tarifa plana.',
+        default => fmActivo() ? 'No tiene bono ni tarifa plana: va como parte.' : '',
+    };
+}
+
+/**
+ * Tipo recibido por POST. Los formularios solo preguntan si es facturable o garantía: lo
+ * facturable va al bono o a la tarifa plana del cliente, si tiene. Con $exacto (al corregir
+ * un fichaje) se respeta el tipo elegido.
+ */
+function tipoPost(int $clienteId, bool $exacto = false): string
 {
     $t = input('tipo');
-    return isset(TIPOS_FICHAJE[$t]) ? $t : cobroCliente($clienteId)['tipo'];
+    return $t === 'garantia' || ($exacto && isset(TIPOS_FICHAJE[$t])) ? $t : cobroCliente($clienteId)['tipo'];
 }
 
 /**

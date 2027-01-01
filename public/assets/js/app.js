@@ -66,12 +66,15 @@ document.addEventListener('DOMContentLoaded', () => {
     setInterval(tick, 1000);
   }
 
+  // Lo facturable va al bono o a la tarifa plana del cliente, si se ha detectado alguno
+  const tipoReal = sel => sel?.value === 'facturable' ? (sel.dataset.destino || 'facturable') : sel?.value;
+
   function updateImporte(seconds) {
     const box = document.querySelector('[data-importe]');
     const input = document.getElementById('coste_hora');
     if (!box || !input) return;
     const coste = parseNum(input.value);
-    const tipo = document.querySelector('[data-tipo]')?.value;
+    const tipo = tipoReal(document.querySelector('[data-tipo]'));
     box.hidden = coste === null || (tipo && tipo !== 'facturable');
     if (box.hidden) return;
     // Misma regla que el servidor: mínimo, bloques y minutos de cortesía
@@ -215,21 +218,44 @@ document.addEventListener('DOMContentLoaded', () => {
       } catch { /* sin conexión: se podrá escribir el proyecto igualmente */ }
     }
 
-    // Tipo de intervención: al elegir cliente se propone el suyo (y su saldo de bono)
+    // Tipo de intervención: al elegir cliente se detecta si tiene bono o tarifa plana
     const tipo = form.querySelector('[data-tipo]');
     const saldo = form.querySelector('[data-saldo]');
     const paintTipo = () => form.querySelectorAll('[data-tipos]').forEach(el => {
-      el.hidden = tipo.value !== '' && !el.dataset.tipos.split(' ').includes(tipo.value);
+      el.hidden = !el.dataset.tipos.split(' ').includes(tipoReal(tipo));
     });
-    tipo?.addEventListener('change', paintTipo);
+    const auto = tipo && 'destino' in tipo.dataset;
+    const paintDestino = () => {
+      paintTipo();
+      saldo.hidden = !saldo.textContent || (auto && tipo.value === 'garantia');
+    };
+    const ponerDestino = (destino, texto) => {
+      if (auto) tipo.dataset.destino = destino;
+      saldo.textContent = texto || '';
+      paintDestino();
+    };
+    tipo?.addEventListener('change', paintDestino);
+
+    // Lo guardado en la app puede estar atrasado: se mira en FileMaker sin bloquear el formulario
+    let consulta = 0;
+    async function detectar(id, destino, texto) {
+      const n = ++consulta;
+      if (!id || !('fm' in tipo.dataset)) return ponerDestino(destino, texto);
+      ponerDestino(destino, 'Mirando en FileMaker si tiene bono o tarifa plana…');
+      let r = { tipo: destino, texto: 'No se ha podido consultar FileMaker. Se volverá a mirar al cerrar la intervención.' };
+      try {
+        const res = await fetch(`api.php?accion=cobro&cliente_id=${encodeURIComponent(id)}`, { headers: { Accept: 'application/json' } });
+        const d = await res.json();
+        if (d.tipo) r = d;
+      } catch { /* queda lo que ya se sabía */ }
+      if (n === consulta) ponerDestino(r.tipo, r.texto);
+    }
 
     cRoot.addEventListener('combo:change', async e => {
       const it = e.detail;
       if (tipo) {
-        tipo.value = it.tipo || 'facturable';
-        saldo.textContent = it.saldo || '';
-        saldo.hidden = !it.saldo;
-        paintTipo();
+        if (!auto) tipo.value = it.tipo || 'facturable';
+        detectar(it.nuevo ? null : it.id, it.tipo || 'facturable', it.saldo);
       }
       proyectos.set('', '');
       showTotal(null);
@@ -246,6 +272,7 @@ document.addEventListener('DOMContentLoaded', () => {
     // Al cargar con un cliente ya elegido, traer sus proyectos
     const cid = cRoot.querySelector('input[type=hidden]').value;
     if (cid) loadProjects(cid);
+    if (cid && auto && 'fm' in tipo.dataset) detectar(cid, tipo.dataset.destino, '');
 
     if (form.hasAttribute('data-autosave')) setupAutosave(form, [cRoot, pRoot]);
   }

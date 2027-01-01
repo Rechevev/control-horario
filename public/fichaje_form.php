@@ -69,7 +69,8 @@ if (isPost()) {
             $coste = $t !== null ? (float) $t : null;
         }
         completarTarifaProyecto($proyectoId, $coste);
-        $tipo = tipoPost($clienteId);
+        $cobro = $editar || !$fin ? null : detectarCobro($clienteId);      // al añadirlo se mira en FileMaker
+        $tipo = tipoPost($clienteId, $editar);
         if ($editar && fichajeAnotado((int) $f['id']) && ($tipo !== $f['tipo'] || $clienteId !== (int) $f['cliente_id'] || !$fin
             || segundosFacturables(strtotime($fin) - strtotime($inicio)) !== segundosFacturables(strtotime($f['fin']) - strtotime($f['inicio'])))) {
             flash('warning', AVISO_ANOTADO);
@@ -104,6 +105,9 @@ if (isPost()) {
         if ($falta > 0 && !query('SELECT facturado OR exceso_aparte FROM fichajes WHERE id = :id', [':id' => $id])->fetchColumn()) {
             redirect("fichaje_cierre.php?id=$id&volver=fichajes.php");      // no cabe en el bono: hay que decidir
         }
+        if ($cobro && tieneAmbos($cobro) && $tipo !== 'garantia') {
+            redirect("fichaje_cierre.php?id=$id&volver=fichajes.php");      // tiene bono y tarifa plana: hay que elegir
+        }
         if (fmEscribe() && $fin && in_array($tipo, ['bono', 'tarifa_plana'], true) && !fichajeAnotado($id)) {
             redirect("fichaje_cierre.php?id=$id&volver=fichajes.php");      // falta anotarlo en FileMaker
         }
@@ -113,7 +117,8 @@ if (isPost()) {
 
 $total = $pro ? totalProyecto((int) $pro['id']) : null;
 $cobroSel = (int) $v['cliente_id'] ? cobroCliente((int) $v['cliente_id']) : [];
-$tipoSel = isset(TIPOS_FICHAJE[$v['tipo']]) ? $v['tipo'] : '';
+$tipoAuto = !$editar;
+$tipoSel = $editar || $v['tipo'] === 'garantia' ? $v['tipo'] : ($cobroSel['tipo'] ?? '');
 $pageTitle = $editar ? 'Editar fichaje' : 'Añadir fichaje a mano';
 require __DIR__ . '/../templates/header.php';
 ?>

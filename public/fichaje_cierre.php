@@ -50,7 +50,7 @@ $errores = [];
 $cobro = cobroCliente($cid);
 $dobles = tieneAmbos($cobro);
 $tipo = $f['tipo'];
-if ($tipo !== 'garantia' && !$f['facturado'] && ($_GET['tipo'] ?? '') !== $tipo) {
+if ($fm && $tipo !== 'garantia' && !$f['facturado'] && ($_GET['tipo'] ?? '') !== $tipo) {
     $tipo = match (true) {
         $dobles => '',
         $tipo === 'bono' && consumosDeFichaje($id) !== [] => 'bono',        // ya tiene horas reservadas en uno

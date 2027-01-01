@@ -17,6 +17,16 @@ $esParte = !in_array($f['tipo'], ['bono', 'tarifa_plana'], true);
 
 if (isPost()) {
     if (input('accion') === 'liberar') {
+        // Un parte solo se vuelve a crear si el anterior ya no está
+        try {
+            $sigue = $esParte && fmParteExiste($id) ? 'El parte sigue en FileMaker. Bórralo allí antes, para que no quede repetido.' : null;
+        } catch (FileMakerError) {
+            $sigue = 'No se ha podido comprobar en FileMaker si el parte está borrado. Vuelve a intentarlo.';
+        }
+        if ($sigue) {
+            flash('warning', $sigue);
+            redirect('fichaje_fm.php?' . http_build_query(['id' => $id, 'volver' => $volver]));
+        }
         query("UPDATE fm_lineas SET estado = 'pendiente', fm_registro = NULL, numero = NULL WHERE fichaje_id = :f AND bono_id = 0", [':f' => $id]);
         flash('success', 'La intervención vuelve a estar por anotar.');
         redirect('fichaje_cierre.php?' . http_build_query(['id' => $id, 'volver' => $volver]));

@@ -252,8 +252,9 @@ function prepararLineaTarifa(int $fichajeId): void
 /** Al cerrar un fichaje que va a un parte: queda pendiente de crearlo. Lo llama solo el cierre, así los antiguos no cuentan. */
 function prepararParte(int $fichajeId): void
 {
-    query('INSERT INTO fm_lineas (fichaje_id, bono_id) VALUES (:f, 0)
-           ON DUPLICATE KEY UPDATE fm_registro = NULL, numero = NULL, tipo_actuacion = NULL', [':f' => $fichajeId]);
+    // Si otra ventana lo acaba de crear o enviar, no se toca
+    query("UPDATE fm_lineas SET fm_registro = NULL, numero = NULL, tipo_actuacion = NULL WHERE fichaje_id = :f AND bono_id = 0 AND estado = 'pendiente'", [':f' => $fichajeId]);
+    query('INSERT IGNORE INTO fm_lineas (fichaje_id, bono_id) VALUES (:f, 0)', [':f' => $fichajeId]);
 }
 
 /** Texto que se escribe en FileMaker como trabajo de un fichaje. */
@@ -269,7 +270,7 @@ function fmDescripcion(array $f): string
 function crearParteFm(array $f): ?string
 {
     $clave = [':f' => $f['id']];
-    $l = query('SELECT * FROM fm_lineas WHERE fichaje_id = :f AND bono_id = 0', $clave)->fetch();
+    $l = query('SELECT *, actualizado_en > NOW() - INTERVAL 1 MINUTE AS reciente FROM fm_lineas WHERE fichaje_id = :f AND bono_id = 0', $clave)->fetch();
     if (!$l || $l['estado'] === 'hecha') {
         return null;
     }
@@ -310,7 +311,10 @@ function crearParteFm(array $f): ?string
                 'garantia'   => $garantia,
                 'precio'     => $f['coste_hora'] === null ? null : (float) $f['coste_hora'],
                 'salida'     => $f['salida'] === null ? null : (float) $f['salida'],
-            ], $reintento ? (int) $l['ultima_linea'] : null, function (int $ultimo) use ($clave, &$creado): void {
+            ], $reintento ? (int) $l['ultima_linea'] : null, function (int $ultimo) use ($clave, &$creado, $reintento, $l): void {
+                if ($reintento && $l['reciente']) {       // el envío cortado aún podría estar en camino
+                    throw new FileMakerError('El parte no aparece todavía en FileMaker. Espera un minuto y vuelve a intentarlo, para no crearlo dos veces.', -1);
+                }
                 query("UPDATE fm_lineas SET estado = 'enviando', ultima_linea = :u WHERE fichaje_id = :f AND bono_id = 0", $clave + [':u' => $ultimo]);
                 $creado = true;
             }, $ajenos);
@@ -441,6 +445,24 @@ function anotarEnFm(int $fichajeId): ?string
         sincronizarBonos($cid, true);
     }
     return $error;
+}
+
+/** ¿Sigue en FileMaker el parte enlazado a un fichaje? Lanza FileMakerError si no se puede saber. */
+function fmParteExiste(int $fichajeId): bool
+{
+    $registro = (int) query('SELECT fm_registro FROM fm_lineas WHERE fichaje_id = :f AND bono_id = 0', [':f' => $fichajeId])->fetchColumn();
+    if (!$registro) {
+        return false;
+    }
+    $fm = fmAbrir('partes');
+    try {
+        $fm->registro(FM_PARTES_PRESENTACION, $registro);
+        return true;
+    } catch (FileMakerError $ex) {
+        return $ex->getCode() === 101 ? false : throw $ex;
+    } finally {
+        fmCerrar([$fm]);
+    }
 }
 
 /** Cierra sesiones. Si falla, caducan solas. */

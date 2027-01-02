@@ -29,7 +29,7 @@ control-horario/
 │   ├── bonos.php               ← tipos de intervención, reparto en bonos y albaranes
 │   ├── filemaker.php           ← conexión con FileMaker (Data API)
 │   ├── filemaker_bonos.php     ← bonos y tarifas planas leídos de FileMaker
-│   ├── filemaker_clientes.php  ← buscar los clientes de FileMaker y vincularlos
+│   ├── filemaker_clientes.php  ← buscar y sincronizar los clientes de FileMaker
 │   ├── filemaker_escritura.php ← líneas, bonos y albaranes que la app escribe allí
 │   ├── importar.php            ← lectura de CSV y XLSX sin librerías
 │   ├── anydesk.php             ← conexiones de AnyDesk en la web (pendientes, cliente habitual)
@@ -43,7 +43,7 @@ control-horario/
 │   ├── fichaje_fm.php          ← lo anotado en FileMaker y lo que falta
 │   ├── bonos.php, bono.php, bono_form.php, albaranes.php, albaran.php, tarifas_planas.php
 │   ├── exportar_ics.php, exportar_csv.php
-│   ├── clientes.php, cliente_form.php, proyecto_form.php, clientes_importar.php, clientes_vincular.php
+│   ├── clientes.php, cliente_form.php, proyecto_form.php, clientes_importar.php, clientes_sincronizar.php
 │   ├── api.php                 ← JSON del buscador (clientes, proyectos) y ping de sesión
 │   └── login.php, logout.php, perfil.php, usuarios.php…   ← plantilla
 ├── sql/
@@ -55,7 +55,8 @@ control-horario/
 │   ├── migracion_005_filemaker_escritura.sql ← lo que la app escribe en FileMaker
 │   ├── migracion_006_motivo.sql              ← motivo de la intervención (obligatoria)
 │   ├── migracion_007_parte_garantia.sql      ← si una garantía lleva parte (obligatoria)
-│   └── migracion_008_lugar.sql               ← lugar y salida de los partes (obligatoria)
+│   ├── migracion_008_lugar.sql               ← lugar y salida de los partes (obligatoria)
+│   └── migracion_009_personal_y_sincronizacion.sql ← laboral o personal y clientes de FileMaker (obligatoria)
 └── scripts/
     ├── crear_admin.php
     ├── filemaker/explorar.php  ← comprueba la conexión y lista presentaciones y campos
@@ -170,16 +171,18 @@ Establecer campo [ albaranes_DetalleALBARANES::Concepto ; "BONO DE " & ALBARANES
 Consignar registros/peticiones [ Con diálogo: Desactivado ]
 ```
 
-**Usar los bonos de FileMaker.** Ejecuta las migraciones 004 a 008 (hacen falta aunque no uses FileMaker) y añade `const FM_BONOS = true;` en `config/config.php`:
+**Usar los bonos de FileMaker.** Ejecuta las migraciones 004 a 009 (hacen falta aunque no uses FileMaker) y añade `const FM_BONOS = true;` en `config/config.php`:
 ```bash
 /Applications/XAMPP/xamppfiles/bin/mysql -u root control_horario < sql/migracion_004_filemaker.sql
 /Applications/XAMPP/xamppfiles/bin/mysql -u root control_horario < sql/migracion_005_filemaker_escritura.sql
 /Applications/XAMPP/xamppfiles/bin/mysql -u root control_horario < sql/migracion_006_motivo.sql
 /Applications/XAMPP/xamppfiles/bin/mysql -u root control_horario < sql/migracion_007_parte_garantia.sql
 /Applications/XAMPP/xamppfiles/bin/mysql -u root control_horario < sql/migracion_008_lugar.sql
+/Applications/XAMPP/xamppfiles/bin/mysql -u root control_horario < sql/migracion_009_personal_y_sincronizacion.sql
 ```
-- **Clientes:** el buscador mira también en FileMaker (presentación `ClienteLista`, solo número y nombre). Al elegir uno se guarda en la app con su número, que es lo que los une aunque se llamen distinto. Si FileMaker no responde se puede fichar igual: a los clientes ya guardados o escribiendo el nombre y eligiendo «Usar … aunque no esté en FileMaker». Hasta vincularlo, esa intervención no se puede cerrar contra un bono, una tarifa plana o un parte.
-- **Vincular los que ya había:** *Clientes > Vincular con FileMaker* (admin) une de una vez los que se llaman igual, sin contar tildes, puntuación ni «S.L.» o «SL», y enseña los parecidos para elegir. Uno suelto lo puede vincular cualquier técnico desde el aviso al fichar o al cerrar. El número se puede cambiar en la ficha del cliente (admin).
+- **Clientes:** manda FileMaker. *Clientes > Sincronizar con FileMaker* (cualquier técnico) trae de la presentación `ClienteLista` los nuevos y los cambios de nombre, y une los que ya había en la app si se llaman igual, sin contar tildes, puntuación ni «S.L.» o «SL». Lo que los une es el número. El buscador mira también en FileMaker, así que un cliente recién creado allí sale sin sincronizar antes.
+- **Cliente nuevo:** si aún no está en FileMaker se puede fichar igual con «Cliente nuevo». Su tiempo cuenta, pero la intervención queda *por cerrar*: no va a bono, tarifa plana ni parte, ni se puede marcar como facturada, hasta crear allí su ficha y sincronizar.
+- **Laboral o personal:** se elige al iniciar, también desde AnyDesk. Lo personal (clientes, proyectos y horas) solo está en MySQL, no consulta ni escribe FileMaker y solo lo ve su dueño, tampoco el administrador. Columnas `clientes.personal_de` y `fichajes.personal`.
 - **Al cerrar una intervención** se lee el bono en ese momento. Saldo = `LimiteHorasBono` - `horasTotales` - horas de la app aún **por anotar** en FileMaker. Solo cuentan los bonos con `isEstadoBono = 1`. Sin conexión no se descuenta nada: el tiempo queda guardado y se cierra después.
 - **Por anotar / Anotado:** al pasar las horas a la línea del bono en FileMaker, márcalo en la ficha del bono para no contarlas dos veces. Una intervención anotada no se puede cambiar ni borrar aquí.
 - Los bonos y albaranes nuevos se crean en FileMaker, a mano o desde la app (siguiente apartado). Los que ya tuviera la app no se borran, pero no se muestran mientras `FM_BONOS` esté activo.

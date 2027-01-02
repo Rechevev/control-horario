@@ -4,6 +4,7 @@
  *   api.php?accion=clientes&q=texto
  *   api.php?accion=clientes_fm&q=texto   (los de FileMaker)
  *   POST accion=cliente_fm, fm_id=125    (guarda en la app ese cliente de FileMaker y devuelve su id)
+ *   (con &personal=1, clientes y proyectos personales del usuario, sin FileMaker)
  *   api.php?accion=proyectos&cliente_id=5
  *   api.php?accion=cobro&cliente_id=5   (mira en FileMaker si tiene bono o tarifa plana)
  *   api.php?accion=conexion&id=5 | &fichaje=8   (¿ha terminado ya la conexión de AnyDesk?)
@@ -30,6 +31,10 @@ function likeEscape(string $s): string
 function conCobro(array $clientes): array
 {
     foreach ($clientes as &$c) {
+        if ($c['personal_de'] !== null) {
+            $c += ['tipo' => 'facturable', 'saldo' => '', 'suelto' => false];
+            continue;
+        }
         $cobro = cobroCliente((int) $c['id']);
         $c['tipo']  = $cobro['tipo'];
         $c['saldo'] = textoDestino($cobro);
@@ -57,23 +62,24 @@ switch ($_GET['accion'] ?? '') {
 
     case 'clientes':
         $q = trim((string) ($_GET['q'] ?? ''));
+        $ambito = sqlClienteAmbito(($_GET['personal'] ?? '') === '1', 'c');
         if ($q === '') {
             // Sin texto: los clientes que el usuario ha usado últimamente
             $filas = query(
-                'SELECT c.id, c.nombre, c.nif, c.fm_id
+                "SELECT c.id, c.nombre, c.nif, c.fm_id, c.personal_de
                    FROM clientes c
                    JOIN (SELECT cliente_id, MAX(inicio) AS ult FROM fichajes WHERE usuario_id = :u GROUP BY cliente_id) r
                      ON r.cliente_id = c.id
-                  WHERE c.activo = 1
-                  ORDER BY r.ult DESC LIMIT 8',
+                  WHERE c.activo = 1 AND $ambito
+                  ORDER BY r.ult DESC LIMIT 8",
                 [':u' => currentUserId()]
             )->fetchAll();
             json(['recientes' => true, 'items' => conCobro($filas)]);
         }
         $like = likeEscape($q);
         $filas = query(
-            "SELECT id, nombre, nif, fm_id FROM clientes
-              WHERE activo = 1 AND (nombre LIKE :q1 OR nif LIKE :q2)
+            "SELECT c.id, c.nombre, c.nif, c.fm_id, c.personal_de FROM clientes c
+              WHERE c.activo = 1 AND $ambito AND (nombre LIKE :q1 OR nif LIKE :q2)
               ORDER BY (nombre LIKE :q3) DESC, nombre
               LIMIT 15",
             [':q1' => "%$like%", ':q2' => "$like%", ':q3' => "$like%"]
@@ -94,7 +100,11 @@ switch ($_GET['accion'] ?? '') {
         }
         $items = [];
         foreach ($filas as $x) {
-            $c = query('SELECT id, nombre, nif, fm_id, activo FROM clientes WHERE fm_id = :f', [':f' => $x['fm']])->fetch();
+            $c = query('SELECT id, nombre, nif, fm_id, personal_de, activo FROM clientes WHERE fm_id = :f', [':f' => $x['fm']])->fetch();
+            if ($c && $c['nombre'] !== $x['nombre']) {       // ha cambiado de nombre en FileMaker
+                vincularCliente((int) $c['id'], $x['fm'], $x['nombre']);
+                $c['nombre'] = $x['nombre'];
+            }
             if (!$c) {
                 $items[] = $x + ['suelto_id' => sueltoConNombre($x['nombre'])];      // al elegirlo se vincula ese
             } elseif ($c['activo']) {
@@ -105,7 +115,7 @@ switch ($_GET['accion'] ?? '') {
 
     case 'proyectos':
         $cid = intParam($_GET, 'cliente_id');
-        if (!$cid) {
+        if (!$cid || !cliente($cid)) {
             json(['items' => []]);
         }
         // Total de horas de cada proyecto: suma de TODOS los usuarios (cifra común)
@@ -128,13 +138,13 @@ switch ($_GET['accion'] ?? '') {
 
     case 'cobro':
         $cid = intParam($_GET, 'cliente_id');
-        if (!$cid || !cliente($cid)) {
+        if (!$cid || (cliente($cid) ?? ['personal_de' => 1])['personal_de'] !== null) {
             json(['error' => 'Cliente no válido']);
         }
         session_write_close();      // FileMaker puede tardar: que no bloquee el resto de páginas
         $cobro = detectarCobro($cid);
         json(['tipo' => $cobro['tipo'], 'texto' => $cobro['aviso'] ?? textoDestino($cobro), 'aviso' => $cobro['aviso'] !== null,
-            'vincular' => $cobro['aviso'] === AVISO_SIN_VINCULO ? "clientes_vincular.php?id=$cid" : null]);
+            'sincronizar' => $cobro['aviso'] === AVISO_SIN_VINCULO ? "clientes_sincronizar.php?id=$cid" : null]);
 
     case 'conexion':
         $fid = intParam($_GET, 'fichaje');

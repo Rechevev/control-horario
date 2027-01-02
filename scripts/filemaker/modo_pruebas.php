@@ -36,8 +36,8 @@ function copiarVinculos(string $de, string $a): void
     $pdo->exec('UPDATE usuarios u JOIN ' . $id($de) . '.usuarios o ON o.id = u.id AND o.email = u.email
                              SET u.fm_tecnico = o.fm_tecnico WHERE u.fm_tecnico IS NULL AND o.fm_tecnico IS NOT NULL');
     // IGNORE: si ese número ya es de otro cliente, se queda como está
-    $pdo->exec('UPDATE IGNORE clientes c JOIN ' . $id($de) . '.clientes o ON o.id = c.id AND o.nombre = c.nombre
-                   SET c.fm_id = o.fm_id WHERE c.fm_id IS NULL AND o.fm_id IS NOT NULL');
+    $pdo->exec('UPDATE IGNORE clientes c JOIN ' . $id($de) . '.clientes o ON o.id = c.id AND o.creado_en = c.creado_en
+                   SET c.fm_id = o.fm_id WHERE c.fm_id IS NULL AND o.fm_id IS NOT NULL AND c.personal_de IS NULL');
 }
 
 function avisarVigilante(): void
@@ -56,7 +56,7 @@ if ($orden === 'desactivar') {
     try {
         copiarVinculos(DB_NAME, preg_replace('/_pruebas$/', '', DB_NAME));
     } catch (PDOException $ex) {
-        echo 'No se han podido conservar los id de técnico y los clientes vinculados: ' . $ex->getMessage() . "\n";
+        echo 'No se han podido conservar los id de técnico y los clientes sincronizados: ' . $ex->getMessage() . "\n";
     }
     avisarVigilante();
     exit("Modo de pruebas desactivado: la aplicación vuelve a tus datos reales y a tu configuración de antes.\n");

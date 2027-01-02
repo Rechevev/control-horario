@@ -29,7 +29,7 @@ $__selector = empty($sinSelector);
       <a href="temporizador.php" class="<?= navActive('temporizador.php') ?>"><?= icon('clock') ?>Temporizador
         <?php if (($__activos = count(temporizadoresActivos((int) $__u['id']))) > 0): ?><small class="tag tag-live" title="Temporizadores en marcha"><?= $__activos ?></small><?php endif; ?></a>
       <a href="fichajes.php" class="<?= navActive('fichajes.php', 'fichaje_form.php', 'fichaje_cierre.php') ?>"><?= icon('list') ?>Fichajes</a>
-      <a href="clientes.php" class="<?= navActive('clientes.php', 'cliente_form.php', 'clientes_vincular.php', 'proyecto_form.php') ?>"><?= icon('building') ?>Clientes</a>
+      <a href="clientes.php" class="<?= navActive('clientes.php', 'cliente_form.php', 'clientes_sincronizar.php', 'proyecto_form.php') ?>"><?= icon('building') ?>Clientes</a>
 
       <span class="nav-section">Contratos</span>
       <a href="bonos.php" class="<?= navActive('bonos.php', 'bono.php', 'bono_form.php') ?>"><?= icon('ticket') ?>Bonos de horas</a>
@@ -38,7 +38,7 @@ $__selector = empty($sinSelector);
 
       <?php if (isAdmin()): ?>
         <span class="nav-section">Administración</span>
-        <a href="clientes_importar.php" class="<?= navActive('clientes_importar.php') ?>"><?= icon('upload') ?>Importar clientes</a>
+        <?php if (!fmActivo()): ?><a href="clientes_importar.php" class="<?= navActive('clientes_importar.php') ?>"><?= icon('upload') ?>Importar clientes</a><?php endif; ?>
         <a href="usuarios.php" class="<?= navActive('usuarios.php', 'usuario_form.php') ?>"><?= icon('users') ?>Usuarios</a>
       <?php endif; ?>
     </nav>

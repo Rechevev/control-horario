@@ -17,6 +17,9 @@ $volver = destinoVolver($_GET['volver'] ?? '', 'temporizador.php');
 if ($f['fin'] === null) {
     redirect("temporizador.php?id=$id");
 }
+if ($f['personal']) {
+    redirect("fichaje_form.php?id=$id");        // lo personal no se cobra ni va a FileMaker
+}
 if (fichajeAnotado($id)) {
     if (fmEscribe()) {
         redirect('fichaje_fm.php?' . http_build_query(['id' => $id, 'volver' => $volver]));
@@ -28,6 +31,7 @@ if (fichajeAnotado($id)) {
 $fm = fmActivo();
 $escribe = fmEscribe();
 $avisoFm = $fm ? sincronizarBonos($cid) : null;
+$bloqueada = faltaEnFm($cid);          // cliente nuevo: se guarda lo hecho, pero no se factura hasta que esté en FileMaker
 $dia = substr($f['inicio'], 0, 10);
 $avisoTarifa = false;
 $elegida = null;          // la última tarifa plana del cliente
@@ -67,7 +71,25 @@ $conParte = $f['con_parte'] === null ? '' : (string) $f['con_parte'];      // so
 $lugar = $f['lugar'] ?? (query('SELECT 1 FROM conexiones_anydesk WHERE fichaje_id = :f LIMIT 1', [':f' => $id])->fetchColumn() ? 'remoto' : '');
 $salidaTxt = decimalInput($f['tipo'] === 'facturable' && $f['salida'] !== null ? $f['salida'] : PRECIO_SALIDA);
 
-if (isPost()) {
+if (isPost() && $bloqueada) {
+    $motivo = input('motivo');
+    $trabajo = input('descripcion');
+    if (mb_strlen($motivo) > 500) {
+        $errores['motivo'] = 'El motivo es demasiado largo (500 caracteres como mucho).';
+    }
+    if ($trabajo === '' || mb_strlen($trabajo) > 20000) {
+        $errores['trabajo'] = $trabajo === '' ? 'Indica el trabajo efectuado.' : 'El texto es demasiado largo.';
+    }
+    if (!$errores) {
+        [$guard, $gp] = writeGuard();
+        query("UPDATE fichajes SET motivo = :mo, descripcion = :d WHERE id = :id $guard", [':mo' => $motivo ?: null, ':d' => $trabajo, ':id' => $id] + $gp);
+        dejarPorCerrar($id);
+        flash('success', 'Guardada. Queda por cerrar hasta que el cliente esté en FileMaker.');
+        redirect($volver);
+    }
+}
+
+if (isPost() && !$bloqueada) {
     $tipo = input('tipo');
     $decision = in_array(input('decision'), ['nuevo', 'aparte'], true) ? input('decision') : '';
     $importeTxt = input('importe_bono', $importeTxt);
@@ -140,7 +162,7 @@ if (isPost()) {
         [$guard, $gp] = writeGuard();
         query(
             "UPDATE fichajes
-                SET exceso_aparte = IF(tipo = :t0, exceso_aparte, 0), facturado = :fa,
+                SET por_cerrar = 0, exceso_aparte = IF(tipo = :t0, exceso_aparte, 0), facturado = :fa,
                     facturado_en = IF(:fa2 = 1, facturado_en, NULL), tipo = :t, coste_hora = :ch, con_parte = :cp, lugar = :lu, salida = :sa, motivo = :mo, descripcion = :d
               WHERE id = :id $guard",
             [':t0' => $tipo, ':t' => $tipo, ':ch' => $coste, ':cp' => $fm && $tipo === 'garantia' ? (int) $conParte : null, ':lu' => $esParte ? $lugar : null, ':sa' => $salida, ':mo' => $motivo ?: null, ':d' => $trabajo, ':id' => $id,
@@ -251,9 +273,11 @@ require __DIR__ . '/../templates/header.php';
     </div>
   </div>
 
-  <?php if ($avisoFm !== null): ?>
-    <div class="alert alert-warning"><?= e($avisoFm) ?>
-      <?php if ($avisoFm === AVISO_SIN_VINCULO): ?><a href="clientes_vincular.php?<?= e(http_build_query(['id' => $cid, 'volver' => "fichaje_cierre.php?id=$id&volver=" . urlencode($volver)])) ?>">Elegir cliente</a><?php endif; ?></div>
+  <?php if ($bloqueada): ?>
+    <div class="alert alert-warning conexion-fin"><span><?= e($avisoFm === null || $avisoFm === AVISO_SIN_VINCULO ? AVISO_SIN_VINCULO : "$avisoFm Este cliente aún no está sincronizado: el tiempo se guarda, pero todavía no se puede facturar.") ?></span>
+      <a class="btn btn-sm" href="clientes_sincronizar.php?<?= e(http_build_query(['id' => $cid, 'volver' => "fichaje_cierre.php?id=$id&volver=" . urlencode($volver)])) ?>"><?= icon('repeat') ?> Sincronizar</a></div>
+  <?php elseif ($avisoFm !== null): ?>
+    <div class="alert alert-warning"><?= e($avisoFm) ?></div>
   <?php endif; ?>
   <?php if ($avisoTarifa): ?><div class="alert alert-warning">No se ha podido leer la tarifa plana de FileMaker. Comprueba la conexión antes de confirmar.</div><?php endif; ?>
   <form method="post" class="form cierre-form" id="cierre-form">
@@ -268,6 +292,7 @@ require __DIR__ . '/../templates/header.php';
       <textarea id="descripcion" name="descripcion" rows="5" required <?= $trabajo === '' ? 'autofocus' : '' ?> placeholder="Describe lo que se ha hecho…"><?= e($trabajo) ?></textarea>
       <?php if (isset($errores['trabajo'])): ?><small class="error"><?= e($errores['trabajo']) ?></small><?php endif; ?>
     </div>
+    <?php if (!$bloqueada): ?>
     <fieldset>
       <legend>¿Cómo se cobra esta intervención?</legend>
       <?php if ($dobles): ?><p class="hint">Este cliente tiene bono y tarifa plana. Elige dónde se anota.</p><?php endif; ?>
@@ -393,9 +418,10 @@ require __DIR__ . '/../templates/header.php';
       </div>
     </fieldset>
 
+    <?php endif; ?>
     <div class="form-actions">
       <a href="fichaje_form.php?id=<?= $id ?>" class="btn btn-ghost"><?= icon('edit') ?> Corregir horas</a>
-      <button class="btn btn-primary" <?= $trabajo === '' || ($preguntar && $tipo === 'bono') ? '' : 'autofocus' ?>><?= icon('check') ?> Confirmar</button>
+      <button class="btn btn-primary" <?= $trabajo === '' || ($preguntar && $tipo === 'bono') ? '' : 'autofocus' ?>><?= $bloqueada ? icon('save') . ' Guardar y cerrar más tarde' : icon('check') . ' Confirmar' ?></button>
     </div>
   </form>
 </section>

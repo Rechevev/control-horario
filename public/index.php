@@ -5,6 +5,7 @@ $usuario = requireLogin();
 $seg = sqlSegundos('f');
 $fac = sqlAFacturar('f');
 [$where, $params] = ownerScope('f');
+$where .= ' AND f.personal = 0';          // lo personal va aparte
 
 $lunes = date('Y-m-d', strtotime('monday this week'));
 $hoy   = date('Y-m-d');
@@ -17,6 +18,8 @@ $res = query(
     $params + [':hoy' => $hoy, ':lunes' => $lunes, ':mes' => date('Y-m-01')]
 )->fetch();
 
+$personalMes = (int) query("SELECT COALESCE(SUM($seg), 0) FROM fichajes f WHERE f.usuario_id = :u AND f.personal = 1 AND f.inicio >= :mes",
+    [':u' => $usuario['id'], ':mes' => date('Y-m-01')])->fetchColumn();
 $activos = temporizadoresActivos((int) $usuario['id']);
 $albPend = query('SELECT COUNT(*) AS n, COALESCE(SUM(importe), 0) AS importe FROM albaranes WHERE facturado = 0')->fetch();
 
@@ -37,7 +40,7 @@ $porUsuario = isAdmin() && viewingUserId() === null ? query(
             COALESCE(SUM($seg), 0) AS semana,
             SUM(f.id IS NOT NULL AND f.fin IS NULL) AS activos
        FROM usuarios u
-  LEFT JOIN fichajes f ON f.usuario_id = u.id AND f.inicio >= :lunes
+  LEFT JOIN fichajes f ON f.usuario_id = u.id AND f.personal = 0 AND f.inicio >= :lunes
       WHERE u.activo = 1
       GROUP BY u.id, u.nombre ORDER BY semana DESC, u.nombre",
     [':hoy' => $hoy, ':lunes' => $lunes]
@@ -73,6 +76,12 @@ require __DIR__ . '/../templates/header.php';
     <span class="stat-icon warn"><?= icon('euro') ?></span>
     <span class="stat-body"><small>Pendiente de facturar</small><strong><?= e(dinero($res['pendiente'])) ?></strong></span>
   </a>
+  <?php if ($personalMes > 0): ?>
+  <a class="stat" href="fichajes.php?ambito=personal">
+    <span class="stat-icon ok"><?= icon('home') ?></span>
+    <span class="stat-body"><small>Personal este mes</small><strong><?= e(duracion($personalMes)) ?></strong><small>Solo lo ves tú</small></span>
+  </a>
+  <?php endif; ?>
   <?php if ($albPend['n'] > 0 && !fmActivo()): ?>
   <a class="stat" href="albaranes.php?estado=pendientes">
     <span class="stat-icon warn"><?= icon('file') ?></span>

@@ -473,3 +473,15 @@ input:disabled { background: var(--surface-2); color: var(--muted); }
   .table-densa th, .table-densa td { padding-left: 10px; padding-right: 10px; }
   .table-densa th:first-child, .table-densa td:first-child { padding-left: 20px; }
 }
+
+/* Laboral o personal: dos botones unidos */
+.ambito { display: flex; flex-wrap: wrap; align-items: center; margin: 0; padding: 0; border: 0; }
+.ambito legend { padding: 0; margin-bottom: 6px; font-size: 13px; font-weight: 600; }
+.ambito label { position: relative; cursor: pointer; }
+.ambito input { position: absolute; z-index: 2; opacity: 0; width: 100%; height: 100%; margin: 0; cursor: pointer; }
+.ambito span { display: block; min-width: 112px; padding: 9px 18px; text-align: center; font-weight: 600; color: var(--muted); border: 1px solid var(--border); }
+.ambito label:first-of-type span { border-radius: 10px 0 0 10px; }
+.ambito label:last-of-type span { border-radius: 0 10px 10px 0; margin-left: -1px; }
+.ambito input:checked + span { position: relative; z-index: 1; color: var(--primary); background: var(--primary-soft); border-color: var(--primary); }
+.ambito input:focus-visible + span { outline: 3px solid color-mix(in srgb, var(--primary) 35%, transparent); outline-offset: 1px; }
+.ambito .hint { margin: 0 0 0 14px; }

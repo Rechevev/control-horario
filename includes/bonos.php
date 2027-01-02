@@ -102,13 +102,37 @@ function importeAFacturar(array $f): ?float
     return $seg === 0 || $f['coste_hora'] === null ? null : $seg / 3600 * (float) $f['coste_hora'];
 }
 
-/** Marca o desmarca como facturado, solo si hay algo que facturar. Devuelve si cambió. */
+/** ¿Es un cliente laboral que aún no está en FileMaker? Su tiempo se cuenta, pero no se puede facturar. */
+function faltaEnFm(int $clienteId): bool
+{
+    return fmActivo() && (bool) query('SELECT 1 FROM clientes WHERE id = :c AND personal_de IS NULL AND fm_id IS NULL', [':c' => $clienteId])->fetchColumn();
+}
+
+/** Deja pendiente de cerrar un fichaje terminado cuyo cliente aún no está en FileMaker. Devuelve si es el caso. */
+function dejarPorCerrar(int $fichajeId): bool
+{
+    $f = findOwned('fichajes', $fichajeId);
+    if (!$f || $f['personal'] || $f['facturado'] || $f['fin'] === null || !faltaEnFm((int) $f['cliente_id'])) {
+        return false;
+    }
+    query('UPDATE fichajes SET por_cerrar = 1 WHERE id = :id', [':id' => $fichajeId]);
+    return true;
+}
+
+/** ¿Se puede marcar como facturado desde un formulario? No si el cliente falta en FileMaker o está por cerrar. */
+function puedeFacturarse(int $clienteId, bool $personal, ?array $f): bool
+{
+    return $personal || (!faltaEnFm($clienteId) && !($f && $f['por_cerrar']));
+}
+
+/** Marca o desmarca como facturado, solo si hay algo que facturar. Lo que espera a su cliente en FileMaker no se puede marcar. Devuelve si cambió. */
 function marcarFacturado(int $fichajeId, bool $valor): bool
 {
     [$guard, $gp] = writeGuard('f');
+    $puede = $valor && fmActivo() ? ' AND (f.personal = 1 OR (f.por_cerrar = 0 AND EXISTS (SELECT 1 FROM clientes c WHERE c.id = f.cliente_id AND c.fm_id IS NOT NULL)))' : '';
     return query(
         'UPDATE fichajes f SET f.facturado = :v, f.facturado_en = IF(:v2 = 1, COALESCE(f.facturado_en, CURDATE()), NULL)
-          WHERE f.id = :id AND ' . sqlEsFacturable('f') . " $guard",
+          WHERE f.id = :id AND ' . sqlEsFacturable('f') . "$puede $guard",
         [':v' => (int) $valor, ':v2' => (int) $valor, ':id' => $fichajeId] + $gp
     )->rowCount() > 0;
 }
@@ -116,7 +140,7 @@ function marcarFacturado(int $fichajeId, bool $valor): bool
 /** Destino de un fichaje (SQL), con las claves de DESTINOS_FICHAJE. Una garantía solo va a parte si se pidió al cerrarla. */
 function sqlDestino(string $alias = 'f'): string
 {
-    return "(CASE WHEN $alias.tipo IN ('bono', 'tarifa_plana') THEN $alias.tipo
+    return "(CASE WHEN $alias.personal = 1 THEN 'ninguno' WHEN $alias.tipo IN ('bono', 'tarifa_plana') THEN $alias.tipo
               WHEN $alias.tipo = 'garantia' AND COALESCE($alias.con_parte, 0) = 0 THEN 'ninguno' ELSE 'parte' END)";
 }
 

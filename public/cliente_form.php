@@ -1,18 +1,25 @@
 <?php
 /**
- * Alta de cliente (cualquier usuario) y edición + proyectos (solo admin).
+ * Alta de cliente (cualquier usuario) y edición + proyectos (solo admin, o el dueño si es personal).
+ * Con FileMaker, el nombre de los clientes laborales es el que tienen allí.
  */
 require __DIR__ . '/../includes/bootstrap.php';
 requireLogin();
 
 $editar = isset($_GET['id']);
 if ($editar) {
-    requireAdmin();
     $c = cliente((int) (intParam($_GET, 'id') ?? 0)) ?? abort(404, 'El cliente no existe.');
+    if ($c['personal_de'] === null) {
+        requireAdmin();
+    }
 } else {
     $c = ['nombre' => '', 'nif' => '', 'email' => '', 'telefono' => '', 'notas' => '', 'activo' => 1,
-          'tipo_habitual' => null, 'cuota_mensual' => null, 'fm_id' => null];
+          'tipo_habitual' => null, 'cuota_mensual' => null, 'fm_id' => null,
+          'personal_de' => ($_POST['ambito'] ?? $_GET['ambito'] ?? '') === 'personal' ? currentUserId() : null];
 }
+$personal = $c['personal_de'] !== null;
+$conFm = fmActivo() && !$personal;
+$volverA = $personal ? 'clientes.php?ambito=personal' : 'clientes.php';
 $errores = [];
 
 if (isPost() && input('accion') === 'borrar' && $editar) {
@@ -28,16 +35,19 @@ if (isPost() && input('accion') === 'borrar' && $editar) {
     query('DELETE FROM proyectos WHERE cliente_id = :c', [':c' => $c['id']]);
     query('DELETE FROM clientes WHERE id = :c', [':c' => $c['id']]);
     flash('success', 'Cliente eliminado.');
-    redirect('clientes.php');
+    redirect($volverA);
 }
 
 if (isPost() && input('accion') !== 'borrar') {
+    $nombreFm = $conFm && $c['fm_id'] !== null ? $c['nombre'] : null;
     foreach (['nombre', 'nif', 'email', 'telefono', 'notas'] as $k) {
         $c[$k] = input($k);
     }
     $c['nombre'] = preg_replace('/\s+/u', ' ', $c['nombre']);
     $c['nif'] = mb_strtoupper(str_replace([' ', '-', '.'], '', $c['nif']));
-    if (isAdmin()) {
+    if ($personal) {
+        $c['activo'] = !$editar || isset($_POST['activo']) ? 1 : 0;
+    } elseif (isAdmin()) {
         $c['activo'] = isset($_POST['activo']) ? 1 : 0;
         $c['tipo_habitual'] = fmActivo() ? $c['tipo_habitual'] : (isset(TIPOS_FICHAJE[input('tipo_habitual')]) ? input('tipo_habitual') : null);
         $cuota = parseDecimal(input('cuota_mensual'));
@@ -54,9 +64,10 @@ if (isPost() && input('accion') !== 'borrar') {
                     if ($fmNombre === null) {
                         $errores['fm_id'] = 'No hay ningún cliente con ese número en FileMaker.';
                     } elseif (query('SELECT 1 FROM clientes WHERE fm_id = :f AND id <> :c', [':f' => $fmId, ':c' => $c['id'] ?? 0])->fetchColumn()) {
-                        $errores['fm_id'] = 'Ese número ya es de otro cliente de la aplicación.';
+                        $errores['fm_id'] = 'Ese número ya es de otro cliente de la aplicación. Para unirlos, usa «Sincronizar».';
                     } else {
-                        flash('success', "Vinculado con «{$fmNombre}» de FileMaker.");
+                        $nombreFm = $fmNombre;
+                        flash('success', "Es «{$fmNombre}» en FileMaker.");
                     }
                 } catch (FileMakerError $ex) {
                     $errores['fm_id'] = 'No se ha podido comprobar en FileMaker. ' . $ex->getMessage();
@@ -68,10 +79,13 @@ if (isPost() && input('accion') !== 'borrar') {
         }
     }
 
+    if ($nombreFm !== null && $c['fm_id'] !== null) {
+        $c['nombre'] = $nombreFm;                       // manda el de FileMaker
+    }
     if ($c['nombre'] === '' || mb_strlen($c['nombre']) > 190) {
         $errores['nombre'] = 'Indica el nombre (máx. 190 caracteres).';
-    } else {
-        $dup = query('SELECT id FROM clientes WHERE nombre = :n AND id <> :id', [':n' => $c['nombre'], ':id' => $c['id'] ?? 0])->fetchColumn();
+    } elseif ($c['fm_id'] === null) {
+        $dup = query('SELECT c.id FROM clientes c WHERE c.nombre = :n AND c.id <> :id AND ' . sqlClienteAmbito($personal, 'c'), [':n' => $c['nombre'], ':id' => $c['id'] ?? 0])->fetchColumn();
         if ($dup) {
             $errores['nombre'] = 'Ya existe un cliente con ese nombre.';
         }
@@ -94,17 +108,17 @@ if (isPost() && input('accion') !== 'borrar') {
             flash('success', 'Cliente actualizado.');
             redirect('cliente_form.php?id=' . (int) $c['id']);
         }
-        query('INSERT INTO clientes (nombre, nif, email, telefono, notas, activo, tipo_habitual, cuota_mensual, fm_id, creado_por)
-               VALUES (:n, :nif, :e, :t, :no, :a, :th, :cm, :fm, :u)',
-            $datos + [':u' => currentUserId()]);
+        query('INSERT INTO clientes (nombre, nif, email, telefono, notas, activo, tipo_habitual, cuota_mensual, fm_id, personal_de, creado_por)
+               VALUES (:n, :nif, :e, :t, :no, :a, :th, :cm, :fm, :pe, :u)',
+            $datos + [':pe' => $c['personal_de'], ':u' => currentUserId()]);
         $id = (int) db()->lastInsertId();
         flash('success', 'Cliente creado.');
-        $destino = isAdmin() ? "cliente_form.php?id=$id" : 'clientes.php';
+        $destino = isAdmin() || $personal ? "cliente_form.php?id=$id" : 'clientes.php';
         try {
-            if (fmActivo() && $c['fm_id'] === null && fmIdCliente($id) === null) {
-                redirect('clientes_vincular.php?' . http_build_query(['id' => $id, 'volver' => $destino]));     // no hay uno igual en FileMaker: elegirlo
+            if ($conFm && $c['fm_id'] === null && fmIdCliente($id) === null) {
+                redirect('clientes_sincronizar.php?' . http_build_query(['id' => $id, 'volver' => $destino]));     // aún no está en FileMaker
             }
-        } catch (FileMakerError) {      // sin conexión: se vincula más tarde
+        } catch (FileMakerError) {      // sin conexión: se sincroniza más tarde
         }
         redirect($destino);
     }
@@ -127,12 +141,14 @@ require __DIR__ . '/../templates/header.php';
 <div class="<?= $editar ? 'grid-2 grid-wide' : '' ?>">
 <section class="card <?= $editar ? '' : 'narrow' ?>">
   <div class="card-head"><h3>Datos del cliente</h3>
-    <?php if ($editar): ?><a href="bonos.php?cliente=<?= (int) $c['id'] ?>&estado=todos" class="btn btn-sm"><?= icon('ticket') ?> Bonos</a><?php endif; ?></div>
+    <?php if ($editar && !$personal): ?><a href="bonos.php?cliente=<?= (int) $c['id'] ?>&estado=todos" class="btn btn-sm"><?= icon('ticket') ?> Bonos</a><?php endif; ?></div>
   <form method="post" class="form">
     <?= csrfField() ?>
+    <?php if (!$editar): $ambitoPersonal = $personal; require __DIR__ . '/../templates/campo_ambito.php'; elseif ($personal): ?><p class="hint">Cliente personal: solo lo ves tú y no pasa por FileMaker.</p><?php endif; ?>
     <div class="field">
       <label for="nombre">Nombre o razón social</label>
-      <input id="nombre" name="nombre" value="<?= e($c['nombre']) ?>" maxlength="190" required <?= $editar ? '' : 'autofocus' ?>>
+      <input id="nombre" name="nombre" value="<?= e($c['nombre']) ?>" maxlength="190" required <?= $editar ? '' : 'autofocus' ?> <?= $conFm && $c['fm_id'] !== null ? 'readonly' : '' ?>>
+      <?php if ($conFm && $c['fm_id'] !== null): ?><small class="hint">Es el de FileMaker. Si lo cambias allí, aquí se actualiza al sincronizar.</small><?php endif; ?>
       <?php if (isset($errores['nombre'])): ?><small class="error"><?= e($errores['nombre']) ?></small><?php endif; ?>
     </div>
     <div class="grid-2">
@@ -155,7 +171,8 @@ require __DIR__ . '/../templates/header.php';
       <label for="notas">Notas</label>
       <textarea id="notas" name="notas" rows="3"><?= e($c['notas']) ?></textarea>
     </div>
-    <?php if (isAdmin()): ?>
+    <?php if (isAdmin() && !$personal): ?>
+      <div data-solo-laboral>
       <div class="grid-2">
         <?php if (!fmActivo()): ?><div class="field">
           <label for="tipo_habitual">Tipo habitual al fichar</label>
@@ -177,13 +194,16 @@ require __DIR__ . '/../templates/header.php';
           <label for="fm_id">N.º de cliente en FileMaker</label>
           <input id="fm_id" name="fm_id" value="<?= e((string) $c['fm_id']) ?>" inputmode="numeric" placeholder="Se busca solo por el nombre">
           <?php if (isset($errores['fm_id'])): ?><small class="error"><?= e($errores['fm_id']) ?></small>
-          <?php else: ?><small class="hint"><?php if ($editar && $c['fm_id'] === null): ?><a href="clientes_vincular.php?id=<?= (int) $c['id'] ?>&volver=<?= urlencode('cliente_form.php?id=' . (int) $c['id']) ?>">Buscarlo por el nombre</a><?php else: ?>Es lo que une este cliente con el de FileMaker, aunque se llamen distinto.<?php endif; ?></small><?php endif; ?>
+          <?php else: ?><small class="hint"><?php if ($editar && $c['fm_id'] === null): ?>Falta en FileMaker. <a href="clientes_sincronizar.php?id=<?= (int) $c['id'] ?>&volver=<?= urlencode('cliente_form.php?id=' . (int) $c['id']) ?>">Sincronizar</a><?php else: ?>Es lo que une este cliente con el de FileMaker.<?php endif; ?></small><?php endif; ?>
         </div>
       <?php endif; ?>
+      </div>
+    <?php endif; ?>
+    <?php if (isAdmin() || $editar): ?>
       <label class="switch"><input type="checkbox" name="activo" value="1" <?= $c['activo'] ? 'checked' : '' ?>><span></span> Activo (aparece en el buscador del temporizador)</label>
     <?php endif; ?>
     <div class="form-actions">
-      <a href="clientes.php" class="btn btn-ghost">Volver</a>
+      <a href="<?= e($volverA) ?>" class="btn btn-ghost">Volver</a>
       <button class="btn btn-primary"><?= $editar ? 'Guardar cambios' : 'Crear cliente' ?></button>
     </div>
   </form>

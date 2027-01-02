@@ -32,7 +32,7 @@ $pagina       = min(intParam($_GET, 'pagina') ?? 1, $totalPaginas);
 $offset       = ($pagina - 1) * $porPag;
 
 $filas = query(
-    "SELECT f.id, f.inicio, f.fin, f.motivo, f.descripcion, f.coste_hora, f.facturado, f.tipo, f.exceso_aparte, f.con_parte,
+    "SELECT f.id, f.inicio, f.fin, f.motivo, f.descripcion, f.coste_hora, f.facturado, f.tipo, f.exceso_aparte, f.con_parte, f.personal, f.por_cerrar, c.fm_id,
             c.nombre AS cliente, p.nombre AS proyecto, u.nombre AS propietario,
             " . sqlMinutosBono('f') . " AS min_bono,
             (SELECT l.numero FROM fm_lineas l WHERE l.fichaje_id = f.id AND l.bono_id = 0 AND l.estado = 'hecha') AS num_fm," . (fmEscribe() ? sqlPorAnotar('f') : '0') . " AS por_anotar,
@@ -55,7 +55,7 @@ require __DIR__ . '/../templates/header.php';
   <div class="stat">
     <span class="stat-icon"><?= icon('clock') ?></span>
     <span class="stat-body"><small>Horas en el periodo</small><strong><?= e(duracion($tot['segundos'])) ?></strong>
-      <small class="desglose"><?= e(implode(' · ', array_filter([
+      <small class="desglose" <?= $flt['ambito'] === 'personal' ? 'hidden' : '' ?>><?= e(implode(' · ', array_filter([
           horasMin($tot['seg_fact'] / 60) . ' a facturar',
           $tot['seg_bono'] > 0 ? horasMin($tot['seg_bono'] / 60) . ' de bono' : '',
           $tot['seg_plana'] > 0 ? horasMin($tot['seg_plana'] / 60) . ' en tarifa plana' : '',
@@ -76,6 +76,12 @@ require __DIR__ . '/../templates/header.php';
   <form method="get" class="filters">
     <div class="field"><label for="desde">Desde</label><input type="date" id="desde" name="desde" value="<?= e($flt['desde']) ?>"></div>
     <div class="field"><label for="hasta">Hasta</label><input type="date" id="hasta" name="hasta" value="<?= e($flt['hasta']) ?>"></div>
+    <div class="field">
+      <label for="ambito">Ámbito</label>
+      <select id="ambito" name="ambito">
+        <?php foreach (['laboral' => 'Laboral', 'personal' => 'Personal', 'todos' => 'Todos'] as $k => $nombre): ?><option value="<?= $k ?>" <?= $flt['ambito'] === $k ? 'selected' : '' ?>><?= $nombre ?></option><?php endforeach; ?>
+      </select>
+    </div>
     <div class="field">
       <label for="facturado">Facturado</label>
       <select id="facturado" name="facturado">
@@ -116,6 +122,7 @@ require __DIR__ . '/../templates/header.php';
     <h3><?= $total ?> fichaje<?= $total === 1 ? '' : 's' ?></h3>
     <div class="btn-row">
       <form method="get" action="exportar_ics.php" class="ics-form" title="Descarga un .ics con el trabajo de ese día para Outlook (con recordatorio para lo pendiente de facturar)">
+        <input type="hidden" name="ambito" value="<?= e($flt['ambito']) ?>">
         <input type="date" name="fecha" value="<?= e($flt['hasta'] ?? date('Y-m-d')) ?>" aria-label="Día a exportar">
         <button class="btn btn-sm"><?= icon('calendar') ?> Outlook</button>
       </form>
@@ -175,10 +182,16 @@ require __DIR__ . '/../templates/header.php';
           <td class="right nowrap"><strong><?= e(horasDecimal(segundosFacturables($r['segundos']))) ?> h</strong></td>
           <td class="right nowrap"><?= ($imp = importeAFacturar($r)) !== null ? e(dinero($imp)) : '<span class="muted">—</span>' ?></td>
           <td><div class="cobro">
+            <?php if ($r['personal']): ?><span class="badge">Personal</span><?php endif; ?>
             <?php if ($r['tipo'] !== 'facturable'): ?><?= badgeTipo($r['tipo']) ?><?php endif; ?>
             <?php if ($r['num_fm'] && in_array($r['tipo'], ['facturable', 'garantia'], true)): ?><small class="muted nowrap">Parte <?= e($r['num_fm']) ?></small>
             <?php elseif ($r['tipo'] === 'garantia' && $r['con_parte'] !== null): ?><small class="muted"><?= $r['con_parte'] ? 'Con parte' : 'Sin parte' ?></small><?php endif; ?>
-            <?php $extra = segundosAFacturar($r); if ($r['tipo'] === 'bono' && $extra > 0 && !$r['exceso_aparte'] && !$r['facturado']): ?>
+            <?php $extra = segundosAFacturar($r);
+              $falta = fmActivo() && !$r['personal'] && !$r['facturado'] && $r['fm_id'] === null;
+              if ($falta || ($r['por_cerrar'] && !$activo)): ?>
+              <a class="link-aviso" href="<?= $activo ? 'temporizador.php' : 'fichaje_cierre.php' ?>?<?= e(http_build_query(['id' => $r['id'], 'volver' => $volver])) ?>"><?= $falta ? 'Falta el cliente en FileMaker' : 'Lista para cerrar' ?></a>
+            <?php elseif ($r['personal'] && $r['coste_hora'] === null): ?>
+            <?php elseif ($r['tipo'] === 'bono' && $extra > 0 && !$r['exceso_aparte'] && !$r['facturado']): ?>
               <a class="link-aviso" href="fichaje_cierre.php?<?= e(http_build_query(['id' => $r['id'], 'volver' => $volver])) ?>">Faltan <?= e(horasMin($extra / 60)) ?> de bono</a>
             <?php elseif ($r['tipo'] === 'facturable' || $extra > 0): ?>
             <form method="post" action="fichaje_accion.php">

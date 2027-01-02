@@ -69,31 +69,27 @@ function fmNombreCliente(int $fmId): ?string
     return $r ? trim((string) $r[0]['fieldData']['NombreEmpresa']) : null;
 }
 
-/** N.º del cliente en FileMaker. Si aún no se conoce, lo busca por su nombre exacto y lo guarda. */
+/** N.º del cliente en FileMaker. Si aún no se conoce, lo busca por su nombre y lo guarda. */
 function fmIdCliente(int $clienteId): ?int
 {
     $c = cliente($clienteId);
     if ($c['fm_id'] !== null) {
         return (int) $c['fm_id'];
     }
-    $r = array_filter(
-        fmBuscar('clientes', 'ClienteLista', ['NombreEmpresa' => '==' . fmLiteral($c['nombre'])]),
-        fn ($x) => nombreNormalizado((string) $x['fieldData']['NombreEmpresa']) === nombreNormalizado($c['nombre'])
-    );
-    if (count($r) !== 1) {          // ninguno, o dos iguales: se elige en clientes_vincular.php
+    if ($c['personal_de'] !== null) {
         return null;
     }
-    $fmId = (int) reset($r)['fieldData']['__pKCliente'];
-    return vincularCliente($clienteId, $fmId) ? $fmId : null;
+    $x = fmMismoCliente($c['nombre']);          // null si no hay ninguno o hay dos: se elige en clientes_sincronizar.php
+    return $x && vincularCliente($clienteId, $x['fm'], $x['nombre']) ? $x['fm'] : null;
 }
 
-/** Guarda el vínculo, salvo que ese número ya sea de otro cliente. */
-function vincularCliente(int $clienteId, int $fmId): bool
+/** Guarda el vínculo y el nombre que tiene en FileMaker, salvo que ese número ya sea de otro cliente. */
+function vincularCliente(int $clienteId, int $fmId, string $nombre): bool
 {
     if ($fmId <= 0 || query('SELECT 1 FROM clientes WHERE fm_id = :f AND id <> :c', [':f' => $fmId, ':c' => $clienteId])->fetchColumn()) {
         return false;
     }
-    query('UPDATE clientes SET fm_id = :f WHERE id = :c', [':f' => $fmId, ':c' => $clienteId]);
+    query('UPDATE clientes SET fm_id = :f, nombre = :n WHERE id = :c AND personal_de IS NULL', [':f' => $fmId, ':n' => mb_substr($nombre, 0, 190), ':c' => $clienteId]);
     return true;
 }
 
@@ -207,7 +203,7 @@ function textoTarifa(?array $t, string $dia): string
 }
 
 /**
- * Lee de una vez todos los bonos y tarifas abiertos y vincula por nombre a los clientes.
+ * Lee de una vez todos los bonos y tarifas abiertos y une por el nombre los clientes que faltaban por sincronizar.
  * Devuelve ['bonos' => n, 'tarifas' => n, 'sin' => [nombres que no están en la app]].
  */
 function sincronizarTodo(): array
@@ -217,7 +213,7 @@ function sincronizarTodo(): array
 
     return enTransaccion(function () use ($bonos, $tarifas): array {
         $porFm = $porNombre = $sin = [];
-        foreach (query('SELECT id, nombre, fm_id FROM clientes FOR UPDATE')->fetchAll() as $c) {
+        foreach (query('SELECT id, nombre, fm_id FROM clientes WHERE personal_de IS NULL FOR UPDATE')->fetchAll() as $c) {
             $c['fm_id'] !== null ? $porFm[(int) $c['fm_id']] = (int) $c['id'] : $porNombre[nombreNormalizado($c['nombre'])][] = (int) $c['id'];
         }
         // Nombres repetidos en FileMaker con distinto número: no se adivina cuál es
@@ -239,7 +235,7 @@ function sincronizarTodo(): array
         foreach ($datos as [$que, $fmId, $nombre, $r]) {
             $k = nombreNormalizado($nombre);
             if (!isset($porFm[$fmId]) && count($porNombre[$k] ?? []) === 1 && count($numeros[$k]) === 1
-                && vincularCliente($porNombre[$k][0], $fmId)) {
+                && vincularCliente($porNombre[$k][0], $fmId, $nombre)) {
                 $porFm[$fmId] = $porNombre[$k][0];
             }
             $cid = $porFm[$fmId] ?? null;

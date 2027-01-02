@@ -29,9 +29,9 @@ CREATE TABLE IF NOT EXISTS usuarios (
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 -- -------------------------------------------------------------
---  Clientes: catálogo COMPARTIDO por todos los usuarios.
---  No tiene usuario_id de propietario (no es dato privado);
---  creado_por solo registra quién lo dio de alta.
+--  Clientes: los laborales son un catálogo COMPARTIDO (creado_por solo
+--  registra quién lo dio de alta). Los que tienen personal_de son de ese
+--  usuario y nadie más los ve, ni a ellos ni a sus proyectos.
 --  tipo_habitual: tipo que se propone al fichar (NULL = automático).
 --  cuota_mensual: importe de la tarifa plana, solo informativo.
 -- -------------------------------------------------------------
@@ -47,15 +47,19 @@ CREATE TABLE IF NOT EXISTS clientes (
   fm_id           INT UNSIGNED NULL,
   fm_tarifa       TINYINT(1) NOT NULL DEFAULT 0,
   fm_bono_pedido  TINYINT(1) NOT NULL DEFAULT 0,
+  personal_de     INT UNSIGNED NULL,
   activo          TINYINT(1) NOT NULL DEFAULT 1,
   creado_por      INT UNSIGNED NULL,
   creado_en       DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
   actualizado_en  DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
   PRIMARY KEY (id),
-  UNIQUE KEY uq_clientes_nombre (nombre),
   UNIQUE KEY uq_clientes_fm (fm_id),
   KEY idx_clientes_nif (nif),
   KEY idx_clientes_activo (activo),
+  KEY idx_clientes_personal (personal_de, nombre),
+  KEY idx_clientes_nombre (nombre),
+  CONSTRAINT fk_clientes_personal FOREIGN KEY (personal_de)
+    REFERENCES usuarios (id) ON DELETE RESTRICT ON UPDATE CASCADE,
   CONSTRAINT fk_clientes_creado_por FOREIGN KEY (creado_por)
     REFERENCES usuarios (id) ON DELETE SET NULL ON UPDATE CASCADE
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
@@ -87,12 +91,16 @@ CREATE TABLE IF NOT EXISTS proyectos (
 --  fin = NULL  => temporizador en marcha.
 --  coste_hora se copia del proyecto al fichar (se puede cambiar),
 --  así el importe no cambia si luego se modifica la tarifa.
+--  personal = 1 => su cliente es personal (clientes.personal_de): solo lo ve
+--  su dueño y no tiene nada que ver con FileMaker.
+--  por_cerrar = 1 => espera a que su cliente esté en FileMaker.
 --  exceso_aparte = 1 => las horas que no cupieron en el bono se
 --  facturan aparte (si es 0, falta decidir qué hacer con ellas).
 -- -------------------------------------------------------------
 CREATE TABLE IF NOT EXISTS fichajes (
   id              INT UNSIGNED NOT NULL AUTO_INCREMENT,
   usuario_id      INT UNSIGNED NOT NULL,
+  personal        TINYINT(1) NOT NULL DEFAULT 0,
   cliente_id      INT UNSIGNED NOT NULL,
   proyecto_id     INT UNSIGNED NULL,
   tipo            ENUM('facturable','garantia','tarifa_plana','bono') NOT NULL DEFAULT 'facturable',
@@ -100,6 +108,7 @@ CREATE TABLE IF NOT EXISTS fichajes (
   con_parte       TINYINT(1) NULL,
   lugar           ENUM('remoto','taller','domicilio') NULL,
   salida          DECIMAL(10,2) NULL,
+  por_cerrar      TINYINT(1) NOT NULL DEFAULT 0,
   motivo          VARCHAR(500) NULL,
   descripcion     TEXT NULL,
   inicio          DATETIME NOT NULL,

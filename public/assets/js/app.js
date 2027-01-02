@@ -98,7 +98,8 @@ document.addEventListener('DOMContentLoaded', () => {
       this.active = -1;
       this.selectedText = this.input.value;
       this.fm = 'fm' in root.dataset;       // busca también en FileMaker
-      this.libre = false;                   // se ha elegido usar un nombre que no está allí
+      this.personal = false;                // busca solo en los clientes personales
+      this.libre = false;                   // se ha elegido dar de alta un cliente que aún no está allí
       this.guardando = null;
 
       this.input.addEventListener('input', () => {
@@ -121,7 +122,7 @@ document.addEventListener('DOMContentLoaded', () => {
     // Un nombre escrito sin elegirlo de la lista quedaría sin vincular con FileMaker
     async alEnviar(e) {
       const q = this.input.value.trim();
-      if (!q || this.hidden.value || this.libre) return;
+      if (!this.fm || !q || this.hidden.value || this.libre) return;
       e.preventDefault();
       e.stopImmediatePropagation();
       const form = this.input.form, boton = e.submitter;
@@ -141,16 +142,17 @@ document.addEventListener('DOMContentLoaded', () => {
 
     async search() {
       const q = this.input.value.trim();
+      const personal = this.personal;
       let items = [];
       let title = '';
       if (this.type === 'clientes') {
         try {
-          const r = await fetch(`${this.endpoint}&q=${encodeURIComponent(q)}`, { headers: { Accept: 'application/json' } });
+          const r = await fetch(`${this.endpoint}${this.personal ? '&personal=1' : ''}&q=${encodeURIComponent(q)}`, { headers: { Accept: 'application/json' } });
           const data = await r.json();
           items = data.items;
           if (data.recientes && items.length) title = 'Usados recientemente';
         } catch { items = []; }
-        if (q !== this.input.value.trim()) return;          // llegó tarde: ya se escribió otra cosa
+        if (q !== this.input.value.trim() || personal !== this.personal) return;          // llegó tarde: ya se escribió otra cosa
         if (this.fm && q.length > 1) {
           // Lo de la app sale al momento; FileMaker tarda algo más
           this.shown = items.map(i => ({ ...i, label: i.nombre }));
@@ -159,7 +161,7 @@ document.addEventListener('DOMContentLoaded', () => {
           try {
             fm = await (await fetch(`api.php?accion=clientes_fm&q=${encodeURIComponent(q)}`, { headers: { Accept: 'application/json' } })).json();
           } catch { /* sin conexión: quedan los de la app */ }
-          if (q !== this.input.value.trim() || this.hidden.value) return;
+          if (q !== this.input.value.trim() || this.hidden.value || personal !== this.personal) return;
           const ya = new Set(items.map(i => +i.id));
           const sueltos = new Set(fm.items.map(i => i.suelto_id).filter(Boolean));
           const marcado = this.shown[this.active];
@@ -187,9 +189,9 @@ document.addEventListener('DOMContentLoaded', () => {
       if ((!this.shown.length && !nota) || document.activeElement !== this.input) return this.close();
       this.active = activo >= 0 ? activo : this.shown.length && !this.shown[0].nuevo ? 0 : -1;
       this.list.innerHTML = (title ? `<li class="combo-title">${esc(title)}</li>` : '') + this.shown.map((it, i) => {
-        if (it.nuevo) return `<li data-i="${i}" class="combo-new" role="option">${this.fm ? `Usar «${esc(it.label)}» aunque no esté en FileMaker` : `+ Crear ${this.type === 'clientes' ? 'cliente' : 'proyecto'} «${esc(it.label)}»`}</li>`;
+        if (it.nuevo) return `<li data-i="${i}" class="combo-new" role="option">${this.fm ? `+ Cliente nuevo «${esc(it.label)}» <small>aún no está en FileMaker</small>` : `+ Crear ${this.type === 'clientes' ? 'cliente' : 'proyecto'} «${esc(it.label)}»`}</li>`;
         const extra = this.type === 'clientes'
-          ? (it.fm ? `<small>FileMaker n.º ${esc(it.fm)}</small>` : it.suelto ? '<small>sin vincular</small>' : it.nif ? `<small>${esc(it.nif)}</small>` : '')
+          ? (it.fm ? `<small>FileMaker n.º ${esc(it.fm)}</small>` : it.suelto ? '<small>falta en FileMaker</small>' : it.nif ? `<small>${esc(it.nif)}</small>` : '')
           : `<small>${it.segundos > 0 ? esc(it.total) : 'sin horas'}${it.coste ? ' · ' + esc(it.coste) + ' €/h' : ''}</small>`;
         return `<li data-i="${i}" role="option"><span>${highlight(it.label, q)}</span>${extra}</li>`;
       }).join('') + (nota ? `<li class="combo-nota" role="status">${esc(nota)}</li>` : '');
@@ -267,6 +269,12 @@ document.addEventListener('DOMContentLoaded', () => {
     }
   }
 
+  /** Enseña solo los campos del ámbito elegido. */
+  function paintAmbito(form, personal) {
+    form.querySelectorAll('[data-solo-laboral]').forEach(el => { el.hidden = personal; });
+    form.querySelectorAll('[data-solo-personal]').forEach(el => { el.hidden = !personal; });
+  }
+
   // ---------------------------------------------- Formulario del temporizador
   function setupTimerForm() {
     const form = document.getElementById('timer-form');
@@ -298,32 +306,34 @@ document.addEventListener('DOMContentLoaded', () => {
     const tipo = form.querySelector('[data-tipo]');
     const saldo = form.querySelector('[data-saldo]');
     const paintTipo = () => form.querySelectorAll('[data-tipos]').forEach(el => {
-      el.hidden = !el.dataset.tipos.split(' ').includes(tipoReal(tipo));
+      el.hidden = !el.dataset.tipos.split(' ').includes(clientes.personal ? 'facturable' : tipoReal(tipo));
     });
     const auto = tipo && 'destino' in tipo.dataset;
     let destinoTexto = tipo?.value === 'garantia' ? '' : saldo?.textContent ?? '';
-    let enlace = '';        // para vincular el cliente con FileMaker
+    let enlace = '';        // para sincronizar un cliente que falta en FileMaker
     const paintDestino = () => {
       paintTipo();
       saldo.textContent = tipo.value === 'garantia' ? saldo.dataset.garantia : destinoTexto;
       saldo.hidden = !saldo.textContent;
       if (enlace && tipo.value !== 'garantia') {
-        const a = Object.assign(document.createElement('a'), { href: enlace, target: '_blank', textContent: 'Elegir cliente' });
+        const a = Object.assign(document.createElement('a'), { href: enlace, target: '_blank', textContent: 'Sincronizar' });
         saldo.append(' ', a);
       }
     };
-    const ponerDestino = (destino, texto, vincular) => {
+    const ponerDestino = (destino, texto, sincronizar) => {
       if (auto) tipo.dataset.destino = destino;
       destinoTexto = texto || '';
-      enlace = vincular || '';
+      enlace = sincronizar || '';
       paintDestino();
     };
     tipo?.addEventListener('change', paintDestino);
 
     // Lo guardado en la app puede estar atrasado: se mira en FileMaker sin bloquear el formulario
     let consulta = 0;
+    const destinoNuevo = 'Cliente nuevo: el tiempo se cuenta desde ya. No se podrá facturar hasta crear su ficha en FileMaker y sincronizar.';
     async function detectar(id, destino, texto) {
       const n = ++consulta;
+      if (!id && 'fm' in tipo.dataset) return ponerDestino(destino, destinoNuevo);
       if (!id || !('fm' in tipo.dataset)) return ponerDestino(destino, texto);
       ponerDestino(destino, 'Mirando en FileMaker si tiene bono o tarifa plana…');
       let r = { tipo: destino, texto: 'No se ha podido consultar FileMaker. Se volverá a mirar al cerrar la intervención.' };
@@ -332,7 +342,7 @@ document.addEventListener('DOMContentLoaded', () => {
         const d = await res.json();
         if (d.tipo) r = d;
       } catch { /* queda lo que ya se sabía */ }
-      if (n === consulta) ponerDestino(r.tipo, r.texto, r.vincular);
+      if (n === consulta) ponerDestino(r.tipo, r.texto, r.sincronizar);
     }
 
     // Mientras se guarda, que no quede a la vista el bono del cliente anterior
@@ -340,7 +350,7 @@ document.addEventListener('DOMContentLoaded', () => {
     cRoot.addEventListener('combo:fallo', () => { if (tipo) ponerDestino('facturable', ''); });
     cRoot.addEventListener('combo:change', async e => {
       const it = e.detail;
-      if (tipo) {
+      if (tipo && !clientes.personal) {
         if (!auto) tipo.value = it.tipo || 'facturable';
         detectar(it.nuevo ? null : it.id, it.tipo || 'facturable', it.saldo);
       }
@@ -348,7 +358,7 @@ document.addEventListener('DOMContentLoaded', () => {
       showTotal(null);
       await loadProjects(it.nuevo ? null : it.id);
       const motivo = form.querySelector('#motivo');
-      (motivo && !motivo.value.trim() ? motivo : proyectos.input).focus();
+      (motivo && !motivo.value.trim() && !clientes.personal ? motivo : proyectos.input).focus();
     });
 
     pRoot.addEventListener('combo:change', e => {
@@ -357,10 +367,31 @@ document.addEventListener('DOMContentLoaded', () => {
       if (!p.nuevo && p.coste && coste && coste.value.trim() === '') coste.value = p.coste;
     });
 
+    // Laboral o personal: lo personal no se busca ni se mira en FileMaker
+    const conFm = clientes.fm;
+    const ambito = () => {
+      clientes.personal = form.querySelector('input[name=ambito]:checked')?.value === 'personal';
+      clientes.fm = conFm && !clientes.personal;
+      form.querySelectorAll('[data-obligatorio]').forEach(el => { el.required = !clientes.personal; });
+      clientes.input.placeholder = clientes.personal ? 'Sin cliente' : 'Escribe para buscar…';
+      paintAmbito(form, clientes.personal);
+      paintTipo();
+    };
+    form.querySelectorAll('input[name=ambito]').forEach(r => r.addEventListener('change', () => {
+      consulta++;
+      clientes.set('', ''); clientes.libre = false; clientes.input.setCustomValidity('');
+      proyectos.set('', ''); proyectos.items = [];
+      showTotal(null);
+      ambito();
+      if (tipo) ponerDestino('facturable', '');
+      clientes.input.focus();
+    }));
+    ambito();
+
     // Al cargar con un cliente ya elegido, traer sus proyectos
     const cid = cRoot.querySelector('input[type=hidden]').value;
     if (cid) loadProjects(cid);
-    if (cid && auto && 'fm' in tipo.dataset) detectar(cid, tipo.dataset.destino, '');
+    if (cid && auto && !clientes.personal && 'fm' in tipo.dataset) detectar(cid, tipo.dataset.destino, '');
 
     if (form.hasAttribute('data-autosave')) setupAutosave(form, [cRoot, pRoot]);
   }
@@ -373,7 +404,7 @@ document.addEventListener('DOMContentLoaded', () => {
 
     async function save() {
       const fd = new FormData(form);
-      if (!String(fd.get('cliente_nombre') || '').trim()) return;
+      if (!String(fd.get('cliente_nombre') || '').trim() && fd.get('ambito') !== 'personal') return;
       fd.set('accion', 'guardar');
       fd.set('ajax', '1');
       say('Guardando…');
@@ -398,6 +429,7 @@ document.addEventListener('DOMContentLoaded', () => {
     form.querySelectorAll('textarea, #coste_hora, input[type=checkbox], [data-tipo]').forEach(el => el.addEventListener('input', changed));
     form.querySelectorAll('input[type=checkbox]').forEach(el => el.addEventListener('change', changed));
     combos.forEach(c => c.addEventListener('combo:change', changed));
+    form.querySelectorAll('input[name=ambito]').forEach(r => r.addEventListener('change', changed));
     form.addEventListener('submit', () => { pending = false; });
     window.addEventListener('beforeunload', e => { if (pending) { e.preventDefault(); e.returnValue = ''; } });
 
@@ -478,6 +510,7 @@ document.addEventListener('DOMContentLoaded', () => {
     document.querySelectorAll('[data-combo-form] [data-combo]').forEach(r => new Combo(r));
     setupConexion();
     setupBulk();
+    document.querySelectorAll('form:not(#timer-form) input[name=ambito]').forEach(r => r.addEventListener('change', () => paintAmbito(r.form, r.value === 'personal')));
     setupCierre();
     setupFileInputs();
     document.querySelector('[data-print]')?.addEventListener('click', () => window.print());

@@ -8,7 +8,7 @@ requireLogin();
 $editar = isset($_GET['id']);
 $f = $editar
     ? requireOwned('fichajes', $_GET['id'])          // 404 si no es suyo
-    : ['cliente_id' => null, 'proyecto_id' => null, 'motivo' => '', 'descripcion' => '', 'coste_hora' => null, 'facturado' => 0, 'tipo' => '',
+    : ['cliente_id' => null, 'proyecto_id' => null, 'motivo' => '', 'descripcion' => '', 'coste_hora' => null, 'facturado' => 0, 'tipo' => '', 'personal' => 0,
        'inicio' => date('Y-m-d H:00:00', strtotime('-1 hour')), 'fin' => date('Y-m-d H:00:00'), 'usuario_id' => currentUserId()];
 
 $cli = $f['cliente_id'] ? cliente((int) $f['cliente_id']) : null;
@@ -26,6 +26,7 @@ $v = [
     'descripcion'     => $f['descripcion'] ?? '',
     'facturado'       => (bool) $f['facturado'],
     'tipo'            => $f['tipo'],
+    'personal'        => (bool) $f['personal'],
 ];
 $enMarcha = $editar && $f['fin'] === null;
 $errores = [];
@@ -35,6 +36,7 @@ if (isPost()) {
         $v[$k] = input($k);
     }
     $v['facturado'] = isset($_POST['facturado']);
+    $v['personal'] = input('ambito') === 'personal';
     // Usuario normal: siempre él mismo. Admin: puede asignar el fichaje a otra persona.
     $v['usuario_id'] = ownerIdForWrite(intParam($_POST, 'usuario_id'));
 
@@ -58,60 +60,76 @@ if (isPost()) {
     if ($coste === false) {
         $errores['coste_hora'] = 'Escribe un importe válido, por ejemplo 45,00.';
     }
-    if (!$editar && $v['motivo'] === '') {
+    if ($v['personal'] && $v['usuario_id'] !== currentUserId()) {
+        $errores['ambito'] = 'Solo puedes marcar como personales tus propios fichajes.';
+    }
+    if (!$editar && $v['motivo'] === '' && !$v['personal']) {
         $errores['motivo'] = 'Indica el motivo de la intervención.';
     } elseif (mb_strlen($v['motivo']) > 500) {
         $errores['motivo'] = 'El motivo es demasiado largo (500 caracteres como mucho).';
     }
-    if (!$editar && $v['descripcion'] === '') {
+    if (!$editar && $v['descripcion'] === '' && !$v['personal']) {
         $errores['descripcion'] = 'Indica el trabajo efectuado.';
     }
-    if (trim($v['cliente_nombre']) === '') {
+    if (trim($v['cliente_nombre']) === '' && !$v['personal']) {
         $errores['cliente'] = 'Indica el cliente.';
     }
 
     if (!$errores) {
-        $clienteId  = resolverCliente(intParam($_POST, 'cliente_id'), $v['cliente_nombre']);
+        $clienteId  = resolverCliente(intParam($_POST, 'cliente_id'), $v['cliente_nombre'], $v['personal']);
         $proyectoId = resolverProyecto($clienteId, intParam($_POST, 'proyecto_id'), $v['proyecto_nombre'], $coste);
         if ($coste === null && $proyectoId && !$editar) {
             $t = proyecto($proyectoId)['coste_hora'];
             $coste = $t !== null ? (float) $t : null;
         }
         completarTarifaProyecto($proyectoId, $coste);
-        $cobro = $editar || !$fin ? null : detectarCobro($clienteId);      // al añadirlo se mira en FileMaker
-        $tipo = tipoPost($clienteId, $editar);
-        if ($editar && fichajeAnotado((int) $f['id']) && ($tipo !== $f['tipo'] || $clienteId !== (int) $f['cliente_id'] || !$fin
+        $cobro = $editar || !$fin || $v['personal'] ? null : detectarCobro($clienteId);      // al añadirlo se mira en FileMaker
+        $tipo = $v['personal'] ? 'facturable' : tipoPost($clienteId, $editar);
+        if ($editar && fichajeAnotado((int) $f['id']) && ($v['personal'] || $tipo !== $f['tipo'] || $clienteId !== (int) $f['cliente_id'] || !$fin
             || (int) $v['usuario_id'] !== (int) $f['usuario_id'] || substr($inicio, 0, 10) !== substr($f['inicio'], 0, 10)
             || segundosFacturables(strtotime($fin) - strtotime($inicio)) !== segundosFacturables(strtotime($f['fin']) - strtotime($f['inicio'])))) {
             flash('warning', AVISO_ANOTADO);
             redirect('fichaje_form.php?id=' . (int) $f['id']);
         }
+        if ($v['facturado'] && !puedeFacturarse($clienteId, $v['personal'], $editar ? $f : null)) {
+            $v['facturado'] = $editar && $f['facturado'];
+        }
         $facturado = facturadoSegunTipo($tipo, $v['facturado'], $editar ? $f : null);
         $datos = [
-            ':t' => $tipo, ':u' => $v['usuario_id'], ':c' => $clienteId, ':p' => $proyectoId, ':mo' => $v['motivo'] ?: null, ':d' => $v['descripcion'] ?: null,
+            ':pe' => (int) $v['personal'], ':t' => $tipo, ':u' => $v['usuario_id'], ':c' => $clienteId, ':p' => $proyectoId, ':mo' => $v['motivo'] ?: null, ':d' => $v['descripcion'] ?: null,
             ':i' => $inicio, ':fin' => $fin, ':ch' => $coste, ':fa' => $facturado, ':fa2' => $facturado,
         ];
         if ($editar) {
             [$guard, $gp] = writeGuard();
             query(
-                "UPDATE fichajes SET exceso_aparte = IF(tipo = :t0 AND cliente_id = :c0, exceso_aparte, 0), tipo = :t,
+                "UPDATE fichajes SET exceso_aparte = IF(tipo = :t0 AND cliente_id = :c0, exceso_aparte, 0), tipo = :t, por_cerrar = IF(:pe0 = 1, 0, por_cerrar), personal = :pe,
                         usuario_id = :u, cliente_id = :c, proyecto_id = :p, motivo = :mo, descripcion = :d, inicio = :i, fin = :fin,
                         coste_hora = :ch, facturado = :fa, facturado_en = IF(:fa2 = 1, COALESCE(facturado_en, CURDATE()), NULL)
                   WHERE id = :id $guard",
-                $datos + [':id' => $f['id'], ':t0' => $tipo, ':c0' => $clienteId] + $gp
+                $datos + [':id' => $f['id'], ':t0' => $tipo, ':c0' => $clienteId, ':pe0' => (int) $v['personal']] + $gp
             );
             $id = (int) $f['id'];
             flash('success', 'Fichaje actualizado.');
         } else {
             query(
-                'INSERT INTO fichajes (usuario_id, cliente_id, proyecto_id, tipo, motivo, descripcion, inicio, fin, coste_hora, facturado, facturado_en)
-                 VALUES (:u, :c, :p, :t, :mo, :d, :i, :fin, :ch, :fa, IF(:fa2 = 1, CURDATE(), NULL))',
+                'INSERT INTO fichajes (usuario_id, personal, cliente_id, proyecto_id, tipo, motivo, descripcion, inicio, fin, coste_hora, facturado, facturado_en)
+                 VALUES (:u, :pe, :c, :p, :t, :mo, :d, :i, :fin, :ch, :fa, IF(:fa2 = 1, CURDATE(), NULL))',
                 $datos
             );
             $id = (int) db()->lastInsertId();
             flash('success', 'Fichaje añadido.');
         }
         $falta = repartirEnBonos($id);
+        if ($v['personal']) {
+            redirect('fichajes.php?ambito=personal');
+        }
+        if (dejarPorCerrar($id)) {
+            flash('warning', AVISO_SIN_VINCULO);
+            redirect('fichajes.php');
+        }
+        if ($editar && $f['por_cerrar'] && $fin) {
+            redirect("fichaje_cierre.php?id=$id&volver=fichajes.php");      // su cliente ya está en FileMaker
+        }
         if ($falta > 0 && !query('SELECT facturado OR exceso_aparte FROM fichajes WHERE id = :id', [':id' => $id])->fetchColumn()) {
             redirect("fichaje_cierre.php?id=$id&volver=fichajes.php");      // no cabe en el bono: hay que decidir
         }
@@ -132,7 +150,8 @@ if (isPost()) {
 }
 
 $total = $pro ? totalProyecto((int) $pro['id']) : null;
-$cobroSel = (int) $v['cliente_id'] ? cobroCliente((int) $v['cliente_id']) : [];
+$ambitoPersonal = $v['personal'];
+$cobroSel = (int) $v['cliente_id'] && !$ambitoPersonal ? cobroCliente((int) $v['cliente_id']) : [];
 $tipoAuto = !$editar;
 $tipoSel = $editar || $v['tipo'] === 'garantia' ? $v['tipo'] : ($cobroSel['tipo'] ?? '');
 $pageTitle = $editar ? 'Editar fichaje' : 'Añadir fichaje a mano';
@@ -153,12 +172,15 @@ require __DIR__ . '/../templates/header.php';
       </div>
     <?php endif; ?>
 
+    <?php require __DIR__ . '/../templates/campo_ambito.php'; ?>
+    <?php if (isset($errores['ambito'])): ?><small class="error"><?= e($errores['ambito']) ?></small><?php endif; ?>
+
     <div class="grid-2">
       <div class="field">
         <label for="cliente_nombre">Cliente</label>
         <div class="combo" data-combo="clientes" <?= fmActivo() ? 'data-fm' : '' ?> data-endpoint="api.php?accion=clientes">
           <input id="cliente_nombre" name="cliente_nombre" value="<?= e($v['cliente_nombre']) ?>" placeholder="Escribe para buscar…"
-                 autocomplete="off" required role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="lista-clientes">
+                 autocomplete="off" required data-obligatorio role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="lista-clientes">
           <input type="hidden" name="cliente_id" value="<?= e((string) $v['cliente_id']) ?>">
           <ul class="combo-list" id="lista-clientes" role="listbox" hidden></ul>
         </div>
@@ -214,12 +236,12 @@ require __DIR__ . '/../templates/header.php';
 
     <div class="field">
       <label for="motivo">Motivo de la intervención</label>
-      <textarea id="motivo" name="motivo" rows="2" maxlength="500" <?= $editar ? '' : 'required' ?>><?= e($v['motivo']) ?></textarea>
+      <textarea id="motivo" name="motivo" rows="2" maxlength="500" <?= $editar ? '' : 'required data-obligatorio' ?>><?= e($v['motivo']) ?></textarea>
       <?php if (isset($errores['motivo'])): ?><small class="error"><?= e($errores['motivo']) ?></small><?php endif; ?>
     </div>
     <div class="field">
       <label for="descripcion">Trabajo efectuado</label>
-      <textarea id="descripcion" name="descripcion" rows="7" <?= $editar ? '' : 'required' ?>><?= e($v['descripcion']) ?></textarea>
+      <textarea id="descripcion" name="descripcion" rows="7" <?= $editar ? '' : 'required data-obligatorio' ?>><?= e($v['descripcion']) ?></textarea>
       <?php if (isset($errores['descripcion'])): ?><small class="error"><?= e($errores['descripcion']) ?></small><?php endif; ?>
     </div>
 

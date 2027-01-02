@@ -11,7 +11,7 @@ $__gar = fmActivo() ? 'Sin coste. Al cerrar se pregunta si se crea un parte.' : 
 $__tipos = $tipoAuto ? array_intersect_key(TIPOS_FICHAJE, ['facturable' => 1, 'garantia' => 1]) : TIPOS_FICHAJE;
 $__sel = $tipoAuto && $tipoSel !== 'garantia' ? 'facturable' : $tipoSel;
 ?>
-<div class="field">
+<div class="field" data-solo-laboral <?= ($ambitoPersonal ?? false) ? 'hidden' : '' ?>>
   <label for="tipo"><?= $tipoAuto ? '¿Facturable o en garantía?' : 'Tipo de intervención' ?></label>
   <select id="tipo" name="tipo" data-tipo <?= $tipoAuto ? 'data-destino="' . e($cobroSel['tipo'] ?? '') . '"' : '' ?> <?= fmActivo() ? 'data-fm' : '' ?>>
     <?php foreach ($__tipos as $__k => $__v): ?>

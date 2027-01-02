@@ -47,6 +47,10 @@ $nuevo  = !is_file($archivo);
 $estado = $nuevo ? [] : (json_decode((string) file_get_contents($archivo), true) ?: []);
 $estado += ['lector' => [], 'registro' => [], 'cola' => [], 'filas' => []];
 
+// Cada conexión recuerda en qué base de datos se apuntó: el modo de pruebas de FileMaker
+// cambia de base y sus números no valen en la otra. Las anteriores a esto son de la real
+$estado['filas'] = array_map(fn ($f) => is_array($f) ? $f : [preg_replace('/_pruebas$/', '', DB_NAME), (int) $f], $estado['filas']);
+
 $lector   = new LectorRegistro($trace, $estado['lector']);
 $registro = new RegistroAnydesk($estado['registro']);
 if ($nuevo) {
@@ -97,17 +101,21 @@ function procesarCola(array &$estado, int $usuario, string $url, callable $guard
         $hora = horaLocal($ev['hora']);
         if ($ev['tipo'] === 'inicio') {
             $fila = apuntarInicio($pdo, $usuario, $ev['direccion'], $hora);
-            $estado['filas'][$ev['clave']] = $fila['id'];
+            $estado['filas'][$ev['clave']] = [DB_NAME, $fila['id']];
             $abrir[$fila['id']] = $fila + ['direccion' => $ev['direccion']];
             apuntar("Inicio {$ev['direccion']} a las $hora (conexión {$fila['id']})");
-        } elseif ($id = $estado['filas'][$ev['clave']] ?? null) {
+        } elseif ($clave = $estado['filas'][$ev['clave']] ?? null) {
+            [$base, $id] = $clave;
             unset($estado['filas'][$ev['clave']]);
             // Puede haber dos ventanas con el mismo equipo: termina al cerrar la última
-            if (!in_array($id, $estado['filas'], true)) {
-                apuntarFin($pdo, $id, $hora);
-                unset($abrir[$id]);
+            if (!in_array($clave, $estado['filas'], true)) {
+                $suya = $base === DB_NAME ? $pdo : conectarBD($base);
+                apuntarFin($suya, $id, $hora);
+                if ($base === DB_NAME) {
+                    unset($abrir[$id]);
+                }
                 apuntar("Fin {$ev['direccion']} a las $hora (conexión $id)");
-                avisarFin($pdo, $id);
+                avisarFin($suya, $id);
             }
         }
         array_shift($estado['cola']);
@@ -139,7 +147,9 @@ function apuntarInicio(PDO $pdo, int $usuario, string $direccion, string $hora):
       LEFT JOIN fichajes f ON f.id = x.fichaje_id
           WHERE x.usuario_id = :u AND x.direccion = :d AND x.descartada = 0 AND x.inicio <= :i
             AND (x.fin IS NULL OR x.fin >= :limite)
-            AND (x.fichaje_id IS NULL OR f.fin IS NULL OR (f.fin >= :limite2 AND f.facturado = 0))
+            AND (x.fichaje_id IS NULL OR f.fin IS NULL OR (f.fin >= :limite2 AND f.facturado = 0
+                 AND NOT EXISTS (SELECT 1 FROM bono_consumos bc WHERE bc.fichaje_id = f.id AND bc.anotado = 1)
+                 AND NOT EXISTS (SELECT 1 FROM fm_lineas l WHERE l.fichaje_id = f.id AND l.estado <> \'pendiente\')))
           ORDER BY x.inicio DESC LIMIT 1'
     );
     $limite = date('Y-m-d H:i:s', strtotime($hora) - RECONEXION_MIN * 60);

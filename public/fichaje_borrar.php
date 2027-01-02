@@ -7,8 +7,11 @@ if (!isPost()) {
     redirect('fichajes.php');
 }
 $f = requireOwned('fichajes', $_POST['id'] ?? null);   // 404 si no es suyo
+if (fichajeAnotado((int) $f['id'])) {
+    flash('warning', AVISO_ANOTADO);
+    redirect(destinoVolver(input('volver'), 'fichajes.php'));
+}
 deleteOwned('fichajes', (int) $f['id']);
 flash('success', 'Fichaje eliminado.');
 
-$volver = input('volver');
-redirect(preg_match('/^[a-z_]+\.php(\?[^\s]*)?$/', $volver) ? $volver : 'fichajes.php');
+redirect(destinoVolver(input('volver'), 'fichajes.php'));

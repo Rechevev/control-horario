@@ -6,11 +6,24 @@
 require __DIR__ . '/../includes/bootstrap.php';
 requireLogin();
 
+// Vaciar la lista: la de personales, su dueño; la de laborales, el admin. Los trabajos hechos se conservan y FileMaker no se toca
+if (isPost() && input('accion') === 'eliminar_locales') {
+    $personal = input('ambito') === 'personal';
+    if (!$personal) {
+        requireAdmin();
+    }
+    [$n, $conTrabajos] = vaciarClientes($personal);
+    flash('success', ($n === 1 ? '1 cliente quitado' : "$n clientes quitados") . ' de la lista.'
+        . ($conTrabajos ? ' Se conservan los trabajos de ' . ($conTrabajos === 1 ? '1 cliente.' : "$conTrabajos clientes.") : ''));
+    redirect('clientes.php' . ($personal ? '?ambito=personal' : ''));
+}
+
 $buscar = trim((string) ($_GET['q'] ?? ''));
 $estado = isAdmin() && in_array($_GET['estado'] ?? '', ['inactivos', 'todos'], true) ? $_GET['estado'] : 'activos';
+$personal = ($_GET['ambito'] ?? '') === 'personal';
 $porPag = 30;
 
-$where = '1=1';
+$where = sqlClienteAmbito($personal, 'c') . ' AND c.archivado = 0';
 $params = [];
 if ($estado === 'activos') {
     $where .= ' AND c.activo = 1';
@@ -32,7 +45,9 @@ $offset       = ($pagina - 1) * $porPag;
 [$own, $ownParams] = ownerScope('f');
 $seg = sqlSegundos('f');
 $clientes = query(
-    "SELECT c.*, COALESCE(h.segundos, 0) AS segundos, h.ultimo,
+    "SELECT c.*, " . sqlTipoSugerido('c') . " AS tipo_sugerido, " . sqlSaldoCliente('c') . " AS saldo,
+            (SELECT COUNT(*) FROM bonos n WHERE n.cliente_id = c.id AND n.activo = 1 AND " . sqlBonoValido('n') . ") AS bonos,
+            COALESCE(h.segundos, 0) AS segundos, h.ultimo,
             (SELECT COUNT(*) FROM proyectos p WHERE p.cliente_id = c.id AND p.activo = 1) AS proyectos
        FROM clientes c
   LEFT JOIN (SELECT f.cliente_id, SUM($seg) AS segundos, MAX(f.inicio) AS ultimo
@@ -43,6 +58,7 @@ $clientes = query(
     $params + $ownParams
 )->fetchAll();
 
+$sueltos = fmActivo() ? count(clientesSinVincular()) : 0;
 $etiquetaHoras = !isAdmin() ? 'Mis horas' : (viewingUserId() === null ? 'Horas (todos)' : 'Horas');
 $pageTitle = 'Clientes';
 require __DIR__ . '/../templates/header.php';
@@ -50,6 +66,7 @@ require __DIR__ . '/../templates/header.php';
 <section class="card">
   <div class="card-head">
     <form method="get" class="search search-row">
+      <select name="ambito" data-autosubmit aria-label="Ámbito"><option value="laboral">Laborales</option><option value="personal" <?= $personal ? 'selected' : '' ?>>Personales</option></select>
       <input type="search" name="q" value="<?= e($buscar) ?>" placeholder="Buscar por nombre, NIF o email…">
       <?php if (isAdmin()): ?>
         <select name="estado" data-autosubmit aria-label="Estado">
@@ -60,16 +77,26 @@ require __DIR__ . '/../templates/header.php';
       <?php endif; ?>
     </form>
     <div class="btn-row">
-      <?php if (isAdmin()): ?><a href="clientes_importar.php" class="btn"><?= icon('upload') ?> Importar</a><?php endif; ?>
-      <a href="cliente_form.php" class="btn btn-primary"><?= icon('plus') ?> Nuevo cliente</a>
+      <?php if ($personal || isAdmin()): ?>
+        <form method="post" data-confirm="¿Vaciar la lista de clientes <?= $personal ? 'personales' : 'laborales' ?>? Los fichajes, las horas<?= $personal ? ' y los proyectos' : ', los proyectos y los bonos' ?> se conservan.<?= $personal ? '' : ' En FileMaker no se cambia nada.' ?>">
+          <?= csrfField() ?>
+          <input type="hidden" name="accion" value="eliminar_locales"><input type="hidden" name="ambito" value="<?= $personal ? 'personal' : 'laboral' ?>">
+          <button class="btn btn-ghost text-danger"><?= icon('trash') ?> Eliminar clientes locales</button>
+        </form>
+      <?php endif; ?>
+      <?php if (fmActivo() && !$personal): ?>
+        <a href="clientes_sincronizar.php" class="btn"><?= icon('repeat') ?> Sincronizar con FileMaker<?= $sueltos ? " ($sueltos)" : '' ?></a>
+      <?php elseif (isAdmin() && !$personal): ?><a href="clientes_importar.php" class="btn"><?= icon('upload') ?> Importar</a><?php endif; ?>
+      <a href="cliente_form.php<?= $personal ? '?ambito=personal' : '' ?>" class="btn btn-primary"><?= icon('plus') ?> Nuevo cliente</a>
     </div>
   </div>
 
   <?php if (!$clientes): ?>
     <div class="empty-state">
       <?= icon('building') ?>
-      <p><?= $buscar !== '' ? 'Ningún cliente coincide con la búsqueda.' : 'Todavía no hay clientes.' ?></p>
-      <?php if (isAdmin()): ?><a href="clientes_importar.php" class="btn btn-primary btn-sm">Importar desde Excel o CSV</a><?php endif; ?>
+      <p><?= $buscar !== '' ? 'Ningún cliente coincide con la búsqueda.' : ($personal ? 'No tienes clientes personales.' : 'Todavía no hay clientes.') ?></p>
+      <?php if (fmActivo() && !$personal): ?><a href="clientes_sincronizar.php" class="btn btn-primary btn-sm">Traerlos de FileMaker</a>
+      <?php elseif (isAdmin() && !$personal): ?><a href="clientes_importar.php" class="btn btn-primary btn-sm">Importar desde Excel o CSV</a><?php endif; ?>
     </div>
   <?php else: ?>
   <div class="table-wrap">
@@ -90,6 +117,9 @@ require __DIR__ . '/../templates/header.php';
           <td>
             <strong><?= e($c['nombre']) ?></strong>
             <?php if (!$c['activo']): ?><span class="badge">inactivo</span><?php endif; ?>
+            <?php if ($c['tipo_sugerido'] === 'tarifa_plana'): ?><?= badgeTipo('tarifa_plana') ?><?php endif; ?>
+            <?php if ($c['bonos'] > 0): ?><a class="badge badge-primary" href="bonos.php?cliente=<?= (int) $c['id'] ?>&estado=todos"><?= $c['saldo'] > 0 ? 'Bono: ' . e(horasMin($c['saldo'])) : 'Bono agotado' ?></a><?php endif; ?>
+            <?php if (fmActivo() && !$personal && $c['fm_id'] === null && $c['activo']): ?><a class="badge badge-warning" href="clientes_sincronizar.php?id=<?= (int) $c['id'] ?>">falta en FileMaker</a><?php endif; ?>
             <?php if ($c['nif']): ?><div class="muted small"><?= e($c['nif']) ?></div><?php endif; ?>
           </td>
           <td class="small">
@@ -102,7 +132,7 @@ require __DIR__ . '/../templates/header.php';
           <td class="muted nowrap"><?= $c['ultimo'] ? fecha($c['ultimo'], 'd/m/Y') : '—' ?></td>
           <td class="right actions">
             <a href="fichajes.php?cliente=<?= (int) $c['id'] ?>&desde=" class="icon-btn" title="Ver fichajes"><?= icon('list') ?></a>
-            <?php if (isAdmin()): ?>
+            <?php if (isAdmin() || $personal): ?>
               <a href="cliente_form.php?id=<?= (int) $c['id'] ?>" class="icon-btn" title="Editar y proyectos"><?= icon('edit') ?></a>
             <?php endif; ?>
           </td>

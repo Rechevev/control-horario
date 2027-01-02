@@ -23,6 +23,9 @@ declare(strict_types=1);
  * =============================================================================
  */
 
+/** Tablas con columna "personal": esas filas solo las ve su dueño, tampoco el admin. */
+const TABLAS_CON_PERSONAL = ['fichajes'];
+
 /**
  * Usuario cuyos datos se están viendo.
  *  - Usuario normal: siempre él mismo (no se puede cambiar).
@@ -57,30 +60,33 @@ function handleOwnerSelector(): void
  * Devuelve [string $sql, array $params]. Nunca devuelve una cadena vacía,
  * para poder escribir siempre "WHERE $where".
  */
-function ownerScope(string $alias = ''): array
+function ownerScope(string $alias = '', string $tabla = 'fichajes'): array
 {
     if ($alias !== '' && !preg_match('/^[A-Za-z_][A-Za-z0-9_]*$/', $alias)) {
         throw new InvalidArgumentException('Alias no válido');
     }
-    $col = ($alias !== '' ? "$alias." : '') . 'usuario_id';
+    $p = $alias !== '' ? "$alias." : '';
+    $col = $p . 'usuario_id';
     $uid = viewingUserId();
+    $hayPersonal = in_array($tabla, TABLAS_CON_PERSONAL, true);
 
     if ($uid === null) {               // admin viendo "Todos"
-        return ['1=1', []];
+        return $hayPersonal ? ["({$p}personal = 0 OR $col = :owner_id)", [':owner_id' => currentUserId()]] : ['1=1', []];
     }
-    return ["$col = :owner_id", [':owner_id' => $uid]];
+    return ["$col = :owner_id" . ($hayPersonal && $uid !== currentUserId() ? " AND {$p}personal = 0" : ''), [':owner_id' => $uid]];
 }
 
 /**
  * Condición extra para UPDATE / DELETE (defensa en profundidad).
- * Para un usuario normal añade "AND usuario_id = :guard_uid"; para el admin, nada.
+ * Para un usuario normal añade "AND usuario_id = :guard_uid"; el admin solo queda fuera de lo personal de los demás.
  */
-function writeGuard(string $alias = ''): array
+function writeGuard(string $alias = '', string $tabla = 'fichajes'): array
 {
+    $p = $alias !== '' ? "$alias." : '';
+    $col = $p . 'usuario_id';
     if (isAdmin()) {
-        return ['', []];
+        return in_array($tabla, TABLAS_CON_PERSONAL, true) ? ["AND ({$p}personal = 0 OR $col = :guard_uid)", [':guard_uid' => currentUserId()]] : ['', []];
     }
-    $col = ($alias !== '' ? "$alias." : '') . 'usuario_id';
     return ["AND $col = :guard_uid", [':guard_uid' => currentUserId()]];
 }
 
@@ -95,7 +101,7 @@ function assertOwnedTable(string $tabla): void
 function findOwned(string $tabla, int $id): ?array
 {
     assertOwnedTable($tabla);
-    [$guard, $gp] = writeGuard();
+    [$guard, $gp] = writeGuard(tabla: $tabla);
     $fila = query("SELECT * FROM `$tabla` WHERE id = :id $guard LIMIT 1", [':id' => $id] + $gp)->fetch();
     return $fila ?: null;
 }
@@ -119,7 +125,7 @@ function requireOwned(string $tabla, mixed $id): array
 function deleteOwned(string $tabla, int $id): bool
 {
     assertOwnedTable($tabla);
-    [$guard, $gp] = writeGuard();
+    [$guard, $gp] = writeGuard(tabla: $tabla);
     return query("DELETE FROM `$tabla` WHERE id = :id $guard", [':id' => $id] + $gp)->rowCount() > 0;
 }
 

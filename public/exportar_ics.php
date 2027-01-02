@@ -9,6 +9,7 @@
  * el siguiente día laborable a la hora ICS_RECORDATORIO_HORA, con aviso (VALARM).
  * Outlook ignora las tareas (VTODO) al importar un .ics y solo acepta avisos relativos
  * al inicio de un evento, por eso el recordatorio es un evento corto con aviso al empezar.
+ *   exportar_ics.php?fecha=2026-12-05&ambito=personal   => laboral (por defecto), personal o todos
  *   exportar_ics.php?fecha=2026-12-05&recordatorios=0   => sin recordatorios
  */
 require __DIR__ . '/../includes/bootstrap.php';
@@ -16,10 +17,12 @@ requireLogin();
 
 $dia = fechaParam('fecha', date('Y-m-d'));
 [$where, $params] = ownerScope('f');
+$ambito = $_GET['ambito'] ?? 'laboral';
+$where .= $ambito === 'todos' ? '' : ' AND f.personal = ' . (int) ($ambito === 'personal');
 $params += [':d1' => $dia, ':d2' => date('Y-m-d', strtotime("$dia +1 day"))];
 
 $filas = query(
-    'SELECT f.id, f.inicio, f.fin, f.descripcion, f.coste_hora, f.facturado, f.actualizado_en,
+    'SELECT f.id, f.inicio, f.fin, f.motivo, f.descripcion, f.coste_hora, f.facturado, f.actualizado_en, f.tipo, f.personal, ' . sqlMinutosBono('f') . ' AS min_bono,
             c.nombre AS cliente, p.nombre AS proyecto, u.nombre AS usuario
      ' . SQL_FICHAJES_FROM . "
       WHERE $where AND f.fin IS NOT NULL AND f.inicio >= :d1 AND f.inicio < :d2
@@ -108,10 +111,15 @@ $lineas = [
 foreach ($filas as $r) {
     $seg = strtotime($r['fin']) - strtotime($r['inicio']);
     $titulo = etiquetaFichaje($r) . ($conUsuario ? ' (' . $r['usuario'] . ')' : '');
-    $desc = trim(($r['descripcion'] ?? '') . "\n\n"
-        . 'Duración: ' . duracion($seg) . ' · facturable: ' . horasDecimal(segundosFacturables($seg)) . ' h'
-        . ($r['coste_hora'] !== null ? "\nImporte: " . dinero(importeFichaje($seg, $r['coste_hora'])) : '')
-        . "\nFacturado: " . ($r['facturado'] ? 'sí' : 'no'));
+    $r['segundos'] = $seg;
+    $aFacturar = segundosAFacturar($r);
+    $importe = importeAFacturar($r);
+    $desc = trim(($r['motivo'] ? "Motivo: {$r['motivo']}\n\n" : '') . ($r['descripcion'] ?? '') . "\n\n"
+        . 'Duración: ' . duracion($seg) . ' · se contabilizan ' . horasMin(segundosFacturables($seg) / 60)
+        . "\nTipo: " . ($r['personal'] ? 'Personal' : TIPOS_FICHAJE[$r['tipo']])
+        . ($r['min_bono'] > 0 ? ' (' . horasMin($r['min_bono']) . ' de bono)' : '')
+        . ($importe !== null ? "\nImporte: " . dinero($importe) : '')
+        . ($aFacturar > 0 ? "\nFacturado: " . ($r['facturado'] ? 'sí' : 'no') : ''));
     array_push(
         $lineas,
         'BEGIN:VEVENT',
@@ -129,12 +137,12 @@ foreach ($filas as $r) {
     );
 
     // Recordatorio de facturación para los fichajes pendientes
-    if ($conRecordatorios && !$r['facturado']) {
+    if ($conRecordatorios && !$r['personal'] && !$r['facturado'] && $aFacturar > 0) {
         $ini = inicioRecordatorio($dia);
         $fin = date('Y-m-d H:i:s', strtotime("$ini +15 minutes"));
         $descRec = 'Pendiente de facturar el trabajo del ' . fecha($r['inicio'], 'd/m/Y H:i') . '–' . fecha($r['fin'], 'H:i') . ":\n"
-            . etiquetaFichaje($r) . ' · ' . duracion($seg) . ' (facturable ' . horasDecimal(segundosFacturables($seg)) . ' h)'
-            . ($r['coste_hora'] !== null ? ' · ' . dinero(importeFichaje($seg, $r['coste_hora'])) : '')
+            . etiquetaFichaje($r) . ' · ' . duracion($seg) . ' (a facturar ' . horasMin($aFacturar / 60) . ')'
+            . ($importe !== null ? ' · ' . dinero($importe) : '')
             . ($r['descripcion'] ? "\n\n" . $r['descripcion'] : '')
             . "\n\nMarcar como facturado: " . urlApp('fichaje_form.php?id=' . (int) $r['id']);
         array_push(

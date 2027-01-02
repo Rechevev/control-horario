@@ -63,12 +63,6 @@ function sqlFacturable(string $segExpr): string
     return "IF(($segExpr) <= 0, 0, GREATEST($m, CEIL(GREATEST(0, ($segExpr) - $c) / $b) * $b))";
 }
 
-/** Importe de un fichaje: horas facturables × coste/hora (null si no tiene tarifa). */
-function importeFichaje(int|float|null $seg, int|float|string|null $costeHora): ?float
-{
-    return ($costeHora === null || $costeHora === '') ? null : segundosFacturables($seg) / 3600 * (float) $costeHora;
-}
-
 /** 3725 => "01:02:05" */
 function hms(int $seg): string
 {
@@ -143,14 +137,57 @@ function fechaParam(string $clave, ?string $porDefecto = null): ?string
 
 // --- Catálogo de clientes y proyectos -----------------------------------------
 
+/** Clientes que puede ver el usuario (SQL): los laborales y los personales suyos. */
+function sqlClienteVisible(string $alias = 'c'): string
+{
+    return "($alias.personal_de IS NULL OR $alias.personal_de = " . (int) currentUserId() . ')';
+}
+
+/** Solo los laborales, o solo los personales del usuario (SQL). */
+function sqlClienteAmbito(bool $personal, string $alias = 'c'): string
+{
+    return $personal ? "$alias.personal_de = " . (int) currentUserId() : "$alias.personal_de IS NULL";
+}
+
+/** Clientes sin fichajes, proyectos, bonos ni albaranes (SQL): se pueden borrar sin perder nada. */
+function sqlClienteSinUso(string $alias = 'c'): string
+{
+    return '(' . implode(' AND ', array_map(
+        fn ($t) => "NOT EXISTS (SELECT 1 FROM $t x WHERE x.cliente_id = $alias.id)",
+        ['fichajes', 'proyectos', 'bonos', 'albaranes']
+    )) . ')';
+}
+
+/**
+ * Vacía la lista de clientes laborales, o la de personales del usuario. Los que tienen trabajos, proyectos o bonos
+ * quedan archivados con todo lo suyo; el resto se borra. No toca FileMaker. Devuelve [quitados, de ellos archivados].
+ */
+function vaciarClientes(bool $personal): array
+{
+    return enTransaccion(function () use ($personal): array {
+        $ambito = sqlClienteAmbito($personal, 'c') . ' AND c.archivado = 0';
+        query("SELECT c.id FROM clientes c WHERE $ambito FOR UPDATE")->fetchAll();       // que nadie les fiche a medias
+        $borrados = query("DELETE c FROM clientes c WHERE $ambito AND " . sqlClienteSinUso('c'))->rowCount();
+        $archivados = query("UPDATE clientes c SET c.activo = 0, c.archivado = 1 WHERE $ambito")->rowCount();
+        return [$borrados + $archivados, $archivados];
+    });
+}
+
+/** Devuelve a la lista un cliente archivado. */
+function desarchivarCliente(int $id): void
+{
+    query('UPDATE clientes SET activo = 1, archivado = 0 WHERE id = :id AND archivado = 1', [':id' => $id]);
+}
+
+/** Cliente por su id, o null si no existe o es personal de otro usuario. */
 function cliente(int $id): ?array
 {
-    return query('SELECT * FROM clientes WHERE id = :id', [':id' => $id])->fetch() ?: null;
+    return query('SELECT c.* FROM clientes c WHERE c.id = :id AND ' . sqlClienteVisible('c'), [':id' => $id])->fetch() ?: null;
 }
 
 function proyecto(int $id): ?array
 {
-    return query('SELECT * FROM proyectos WHERE id = :id', [':id' => $id])->fetch() ?: null;
+    return query('SELECT p.* FROM proyectos p JOIN clientes c ON c.id = p.cliente_id WHERE p.id = :id AND ' . sqlClienteVisible('c'), [':id' => $id])->fetch() ?: null;
 }
 
 /**
@@ -158,23 +195,29 @@ function proyecto(int $id): ?array
  *  - si llega un id válido, ese cliente;
  *  - si solo llega texto, busca por nombre exacto (sin distinguir mayúsculas
  *    ni tildes) y, si no existe, lo crea en el catálogo.
+ * Con $personal solo valen los clientes personales del usuario, y sin nombre va a «Sin cliente».
  * Devuelve el id o null si no se indicó nada.
  */
-function resolverCliente(?int $id, string $nombre): ?int
+function resolverCliente(?int $id, string $nombre, bool $personal = false): ?int
 {
     $nombre = trim(preg_replace('/\s+/u', ' ', $nombre));
-    if ($id && ($c = cliente($id)) && ($nombre === '' || mb_strtolower($c['nombre']) === mb_strtolower($nombre))) {
+    if ($personal && $nombre === '') {
+        $id = null;
+        $nombre = 'Sin cliente';
+    }
+    if ($id && ($c = cliente($id)) && ($c['personal_de'] !== null) === $personal && ($nombre === '' || mb_strtolower($c['nombre']) === mb_strtolower($nombre))) {
         return (int) $c['id'];
     }
     if ($nombre === '') {
         return null;
     }
     $nombre = mb_substr($nombre, 0, 190);
-    $existe = query('SELECT id FROM clientes WHERE nombre = :n LIMIT 1', [':n' => $nombre])->fetchColumn();
+    $existe = query('SELECT c.id FROM clientes c WHERE c.nombre = :n AND ' . sqlClienteAmbito($personal, 'c') . ' ORDER BY c.activo DESC, c.id LIMIT 1', [':n' => $nombre])->fetchColumn();
     if ($existe) {
+        desarchivarCliente((int) $existe);
         return (int) $existe;
     }
-    query('INSERT INTO clientes (nombre, creado_por) VALUES (:n, :u)', [':n' => $nombre, ':u' => currentUserId()]);
+    query('INSERT INTO clientes (nombre, personal_de, creado_por) VALUES (:n, :p, :u)', [':n' => $nombre, ':p' => $personal ? currentUserId() : null, ':u' => currentUserId()]);
     return (int) db()->lastInsertId();
 }
 
@@ -229,13 +272,25 @@ function totalProyecto(int $proyectoId): array
 function temporizadoresActivos(int $usuarioId): array
 {
     return query(
-        'SELECT f.id, f.inicio, f.descripcion, c.nombre AS cliente, p.nombre AS proyecto,
+        'SELECT f.id, f.inicio, f.descripcion, f.personal, c.nombre AS cliente, p.nombre AS proyecto,
                 ' . sqlSegundos('f') . ' AS segundos
            FROM fichajes f
            JOIN clientes c ON c.id = f.cliente_id
       LEFT JOIN proyectos p ON p.id = f.proyecto_id
           WHERE f.usuario_id = :u AND f.fin IS NULL
           ORDER BY f.inicio DESC',
+        [':u' => $usuarioId]
+    )->fetchAll();
+}
+
+/** Terminados sin cerrar porque su cliente no estaba en FileMaker: 'falta' = 1 si sigue sin estar. Los más antiguos primero. */
+function fichajesPorCerrar(int $usuarioId): array
+{
+    return !fmActivo() ? [] : query(
+        'SELECT f.id, f.inicio, c.id AS cliente_id, c.nombre AS cliente, c.fm_id IS NULL AS falta
+           FROM fichajes f JOIN clientes c ON c.id = f.cliente_id
+          WHERE f.usuario_id = :u AND f.por_cerrar = 1 AND f.fin IS NOT NULL AND f.personal = 0
+          ORDER BY falta, f.inicio',
         [':u' => $usuarioId]
     )->fetchAll();
 }
@@ -260,7 +315,15 @@ function filtrosFichajes(): array
         'q'         => trim((string) ($_GET['q'] ?? '')),
         'cliente'   => intParam($_GET, 'cliente'),
         'facturado' => in_array($_GET['facturado'] ?? '', ['si', 'no'], true) ? $_GET['facturado'] : '',
+        'tipo'      => is_string($_GET['tipo'] ?? null) && in_array($_GET['tipo'], ['facturable', 'garantia'], true) ? $_GET['tipo'] : '',
+        'destino'   => is_string($_GET['destino'] ?? null) && isset(DESTINOS_FICHAJE[$_GET['destino']]) ? $_GET['destino'] : '',
     ];
+    // Laboral salvo que se pida otra cosa o se filtre por un cliente personal
+    $propio = $filtros['cliente'] && (cliente($filtros['cliente'])['personal_de'] ?? null) !== null;
+    $filtros['ambito'] = in_array($_GET['ambito'] ?? '', ['laboral', 'personal', 'todos'], true) ? $_GET['ambito'] : ($propio ? 'personal' : 'laboral');
+    if ($filtros['ambito'] !== 'todos') {
+        $where .= ' AND f.personal = ' . (int) ($filtros['ambito'] === 'personal');
+    }
     if (isset($_GET['desde']) && $_GET['desde'] === '') {
         $filtros['desde'] = null;            // "desde" vacío a propósito = sin límite
     }
@@ -276,14 +339,21 @@ function filtrosFichajes(): array
         $where .= ' AND f.cliente_id = :cliente';
         $params[':cliente'] = $filtros['cliente'];
     }
-    if ($filtros['facturado'] !== '') {
-        $where .= ' AND f.facturado = :facturado';
+    if ($filtros['facturado'] !== '') {          // garantías, tarifas planas y bonos no están pendientes
+        $where .= ' AND f.facturado = :facturado AND ' . sqlEsFacturable('f');
         $params[':facturado'] = $filtros['facturado'] === 'si' ? 1 : 0;
+    }
+    if ($filtros['tipo'] !== '') {
+        $where .= $filtros['tipo'] === 'garantia' ? " AND f.tipo = 'garantia'" : " AND f.tipo <> 'garantia'";
+    }
+    if ($filtros['destino'] !== '') {
+        $where .= ' AND ' . sqlDestino('f') . ' = :destino';
+        $params[':destino'] = $filtros['destino'];
     }
     if ($filtros['q'] !== '') {
         $like = '%' . addcslashes($filtros['q'], '%_\\') . '%';
-        $where .= ' AND (c.nombre LIKE :q1 OR p.nombre LIKE :q2 OR f.descripcion LIKE :q3)';
-        $params += [':q1' => $like, ':q2' => $like, ':q3' => $like];
+        $where .= ' AND (c.nombre LIKE :q1 OR p.nombre LIKE :q2 OR f.descripcion LIKE :q3 OR f.motivo LIKE :q4)';
+        $params += [':q1' => $like, ':q2' => $like, ':q3' => $like, ':q4' => $like];
     }
     return [$where, $params, $filtros];
 }

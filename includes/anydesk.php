@@ -50,11 +50,11 @@ function conexionesPendientes(int $usuarioId): array
 function clienteHabitual(string $direccion, int $usuarioId): ?array
 {
     return query(
-        'SELECT c.id, c.nombre
+        'SELECT c.id, c.nombre, c.personal_de
            FROM conexiones_anydesk x
            JOIN fichajes f ON f.id = x.fichaje_id
            JOIN clientes c ON c.id = f.cliente_id
-          WHERE x.usuario_id = :u AND x.direccion = :d AND c.activo = 1
+          WHERE x.usuario_id = :u AND x.direccion = :d AND c.activo = 1 AND ' . sqlClienteVisible('c') . '
           ORDER BY x.inicio DESC LIMIT 1',
         [':u' => $usuarioId, ':d' => $direccion]
     )->fetch() ?: null;

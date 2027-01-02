@@ -6,6 +6,10 @@
 require __DIR__ . '/../includes/bootstrap.php';
 require __DIR__ . '/../includes/importar.php';
 requireAdmin();
+if (fmActivo()) {
+    flash('warning', 'Los clientes se traen de FileMaker: pulsa «Sincronizar».');
+    redirect('clientes_sincronizar.php');
+}
 
 // Plantilla CSV de ejemplo
 if (isset($_GET['plantilla'])) {
@@ -104,8 +108,8 @@ if (isPost() && input('paso') === 'confirmar' && $datos) {
                   ':t' => mb_substr($celda($fila, 'telefono'), 0, 40) ?: null, ':no' => $celda($fila, 'notas') ?: null];
 
             // ¿Ya existe? Primero por NIF, después por nombre
-            $existe = $nif !== '' ? query('SELECT id FROM clientes WHERE nif = :nif LIMIT 1', [':nif' => $nif])->fetchColumn() : false;
-            $existe = $existe ?: query('SELECT id FROM clientes WHERE nombre = :n LIMIT 1', [':n' => $nombre])->fetchColumn();
+            $existe = $nif !== '' ? query('SELECT id FROM clientes WHERE nif = :nif AND personal_de IS NULL LIMIT 1', [':nif' => $nif])->fetchColumn() : false;
+            $existe = $existe ?: query('SELECT id FROM clientes WHERE nombre = :n AND personal_de IS NULL LIMIT 1', [':n' => $nombre])->fetchColumn();
 
             if ($existe) {
                 if (!$actualizar) {
@@ -113,10 +117,10 @@ if (isPost() && input('paso') === 'confirmar' && $datos) {
                     continue;
                 }
                 // Solo se rellenan/actualizan los campos que vienen con valor en el archivo
-                $choque = query('SELECT 1 FROM clientes WHERE nombre = :n AND id <> :id', [':n' => $nombre, ':id' => $existe])->fetchColumn();
+                $choque = query('SELECT 1 FROM clientes WHERE nombre = :n AND id <> :id AND personal_de IS NULL', [':n' => $nombre, ':id' => $existe])->fetchColumn();
                 query(
                     'UPDATE clientes SET nombre = IF(:choque = 1, nombre, :n), nif = COALESCE(:nif, nif), email = COALESCE(:e, email),
-                            telefono = COALESCE(:t, telefono), notas = COALESCE(:no, notas), activo = 1
+                            telefono = COALESCE(:t, telefono), notas = COALESCE(:no, notas), activo = 1, archivado = 0
                       WHERE id = :id',
                     $v + [':choque' => $choque ? 1 : 0, ':id' => $existe]
                 );

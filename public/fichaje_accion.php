@@ -18,8 +18,18 @@ $ajax   = input('ajax') === '1';
 /** Vuelve a una página local de la app (nunca a una URL externa). */
 function volver(string $porDefecto): never
 {
-    $v = input('volver');
-    redirect(preg_match('/^[a-z_]+\.php(\?[^\s]*)?$/', $v) ? $v : $porDefecto);
+    redirect(destinoVolver(input('volver'), $porDefecto));
+}
+
+/** Al terminar un fichaje se confirma cómo se cobra (y si hace falta un bono nuevo). Lo personal no se cierra: ya está guardado. */
+function irACierre(int $id): never
+{
+    if (findOwned('fichajes', $id)['personal'] ?? 0) {
+        flash('success', 'Tiempo personal guardado.');
+        volver('temporizador.php');
+    }
+    dejarPorCerrar($id);
+    redirect('fichaje_cierre.php?' . http_build_query(['id' => $id, 'volver' => destinoVolver(input('volver'), 'temporizador.php')]));
 }
 
 function responderJson(array $datos, int $codigo = 200): never
@@ -33,8 +43,9 @@ function responderJson(array $datos, int $codigo = 200): never
 /**
  * Lee y valida los campos comunes del formulario del temporizador.
  * Crea el cliente/proyecto en el catálogo si se escribió uno nuevo.
+ * $f es el fichaje que se está modificando, si ya existe.
  */
-function leerCampos(): array
+function leerCampos(?array $f = null): array
 {
     $errores = [];
     $coste = parseDecimal(input('coste_hora'));
@@ -43,13 +54,24 @@ function leerCampos(): array
         $coste = null;
     }
     $descripcion = input('descripcion');
+    $motivo = input('motivo');
+    $personal = input('ambito') === 'personal';
+    if ($personal && $f && (int) $f['usuario_id'] !== currentUserId()) {
+        $errores[] = 'Solo puedes marcar como personales tus propios fichajes.';
+    }
+    if (!$f && $motivo === '' && !$personal) {
+        $errores[] = 'Indica el motivo de la intervención.';
+    } elseif (mb_strlen($motivo) > 500) {
+        $errores[] = 'El motivo es demasiado largo (500 caracteres como mucho).';
+    }
     if (mb_strlen($descripcion) > 20000) {
         $errores[] = 'La descripción es demasiado larga.';
     }
     $clienteId = null;
     $proyectoId = null;
+    $tipo = 'facturable';
     if (!$errores) {
-        $clienteId = resolverCliente(intParam($_POST, 'cliente_id'), input('cliente_nombre'));
+        $clienteId = resolverCliente(intParam($_POST, 'cliente_id'), input('cliente_nombre'), $personal);
         if (!$clienteId) {
             $errores[] = 'Indica el cliente.';
         } else {
@@ -59,28 +81,42 @@ function leerCampos(): array
                 $coste = $tarifa !== null ? (float) $tarifa : null;
             }
             completarTarifaProyecto($proyectoId, $coste);
+            $tipo = $personal ? 'facturable' : tipoPost($clienteId);
         }
     }
+    $marcado = isset($_POST['facturado']);
+    if ($marcado && $clienteId && !puedeFacturarse($clienteId, $personal, $f)) {
+        $marcado = (bool) ($f['facturado'] ?? false);
+    }
     return [[
+        'personal'    => (int) $personal,
         'cliente_id'  => $clienteId,
         'proyecto_id' => $proyectoId,
+        'tipo'        => $tipo,
         'coste_hora'  => $coste,
+        'motivo'      => $motivo !== '' ? $motivo : null,
         'descripcion' => $descripcion !== '' ? $descripcion : null,
-        'facturado'   => isset($_POST['facturado']) ? 1 : 0,
+        'facturado'   => facturadoSegunTipo($tipo, $marcado, $f),
     ], $errores];
 }
 
 function actualizarFichaje(array $f, array $d): void
 {
+    if (fichajeAnotado((int) $f['id'])) {
+        abort(409, AVISO_ANOTADO);
+    }
     [$guard, $gp] = writeGuard();
     query(
         "UPDATE fichajes
-            SET cliente_id = :c, proyecto_id = :p, coste_hora = :ch, descripcion = :d,
+            SET exceso_aparte = IF(tipo = :t0 AND cliente_id = :c0, exceso_aparte, 0),
+                por_cerrar = IF(:pe = 1, 0, por_cerrar), personal = :pe2, tipo = :t, cliente_id = :c, proyecto_id = :p, coste_hora = :ch, motivo = :mo, descripcion = :d,
                 facturado = :fa, facturado_en = IF(:fa2 = 1, COALESCE(facturado_en, CURDATE()), NULL)
           WHERE id = :id $guard",
-        [':c' => $d['cliente_id'], ':p' => $d['proyecto_id'], ':ch' => $d['coste_hora'], ':d' => $d['descripcion'],
-         ':fa' => $d['facturado'], ':fa2' => $d['facturado'], ':id' => $f['id']] + $gp
+        [':pe' => $d['personal'], ':pe2' => $d['personal'], ':c' => $d['cliente_id'], ':p' => $d['proyecto_id'], ':ch' => $d['coste_hora'], ':mo' => $d['motivo'], ':d' => $d['descripcion'],
+         ':fa' => $d['facturado'], ':fa2' => $d['facturado'], ':id' => $f['id'],
+         ':t0' => $d['tipo'], ':c0' => $d['cliente_id'], ':t' => $d['tipo']] + $gp
     );
+    repartirEnBonos((int) $f['id']);
 }
 
 /** Conexión propia aún sin fichaje, bloqueada hasta el commit. Si ya se asignó, lleva a su fichaje. */
@@ -134,10 +170,10 @@ switch ($accion) {
         }
         // El temporizador siempre es del usuario que lo pulsa (también si es admin)
         query(
-            'INSERT INTO fichajes (usuario_id, cliente_id, proyecto_id, descripcion, inicio, fin, coste_hora, facturado, facturado_en)
-             VALUES (:u, :c, :p, :d, :i, :f, :ch, :fa, IF(:fa2 = 1, CURDATE(), NULL))',
-            [':u' => currentUserId(), ':c' => $d['cliente_id'], ':p' => $d['proyecto_id'], ':d' => $d['descripcion'],
-             ':i' => $inicio, ':f' => $fin, ':ch' => $d['coste_hora'], ':fa' => $d['facturado'], ':fa2' => $d['facturado']]
+            'INSERT INTO fichajes (usuario_id, personal, cliente_id, proyecto_id, tipo, motivo, descripcion, inicio, fin, coste_hora, facturado, facturado_en)
+             VALUES (:u, :pe, :c, :p, :t, :mo, :d, :i, :f, :ch, :fa, IF(:fa2 = 1, CURDATE(), NULL))',
+            [':u' => currentUserId(), ':pe' => $d['personal'], ':c' => $d['cliente_id'], ':p' => $d['proyecto_id'], ':mo' => $d['motivo'], ':d' => $d['descripcion'],
+             ':t' => $d['tipo'], ':i' => $inicio, ':f' => $fin, ':ch' => $d['coste_hora'], ':fa' => $d['facturado'], ':fa2' => $d['facturado']]
         );
         $id = (int) db()->lastInsertId();
         if ($conexionId) {
@@ -145,8 +181,8 @@ switch ($accion) {
         }
         db()->commit();
         if ($fin !== null) {
-            flash('success', 'Fichaje guardado: ' . duracion(strtotime($fin) - strtotime($inicio)) . '.');
-            redirect('temporizador.php');
+            repartirEnBonos($id);
+            irACierre($id);
         }
         flash('success', $conexionId ? 'Cliente guardado. El temporizador sigue en marcha.' : 'Temporizador iniciado.');
         redirect("temporizador.php?id=$id");
@@ -154,7 +190,7 @@ switch ($accion) {
     // ------------------------------------------------- Guardar (autoguardado)
     case 'guardar':
         $f = requireOwned('fichajes', $_POST['id'] ?? null);
-        [$d, $errores] = leerCampos();
+        [$d, $errores] = leerCampos($f);
         if ($errores) {
             $ajax ? responderJson(['ok' => false, 'error' => implode(' ', $errores)], 422) : null;
             foreach ($errores as $err) {
@@ -176,7 +212,7 @@ switch ($accion) {
         $f = requireOwned('fichajes', $_POST['id'] ?? null);
         // Desde el formulario principal se guardan también los campos editados
         if (input('con_datos') === '1') {
-            [$d, $errores] = leerCampos();
+            [$d, $errores] = leerCampos($f);
             if ($errores) {
                 foreach ($errores as $err) {
                     flash('danger', $err);
@@ -193,8 +229,8 @@ switch ($accion) {
             }
             [$guard, $gp] = writeGuard();
             query("UPDATE fichajes SET fin = :fin WHERE id = :id AND fin IS NULL $guard", [':fin' => $fin, ':id' => $f['id']] + $gp);
-            $seg = strtotime($fin) - strtotime($f['inicio']);
-            flash('success', 'Temporizador detenido: ' . duracion($seg) . '.');
+            repartirEnBonos((int) $f['id']);
+            irACierre((int) $f['id']);
         }
         volver('temporizador.php');
 
@@ -227,26 +263,27 @@ switch ($accion) {
     case 'continuar':
         $f = requireOwned('fichajes', $_POST['id'] ?? null);
         query(
-            'INSERT INTO fichajes (usuario_id, cliente_id, proyecto_id, descripcion, inicio, coste_hora)
-             VALUES (:u, :c, :p, :d, :i, :ch)',
-            [':u' => currentUserId(), ':c' => $f['cliente_id'], ':p' => $f['proyecto_id'], ':d' => $f['descripcion'],
-             ':i' => ahora(), ':ch' => $f['coste_hora']]
+            'INSERT INTO fichajes (usuario_id, personal, cliente_id, proyecto_id, tipo, motivo, inicio, coste_hora)
+             VALUES (:u, :pe, :c, :p, :t, :d, :i, :ch)',
+            [':u' => currentUserId(), ':pe' => $f['personal'], ':c' => $f['cliente_id'], ':p' => $f['proyecto_id'], ':d' => $f['motivo'],
+             ':t' => $f['tipo'], ':i' => ahora(), ':ch' => $f['coste_hora']]
         );
         $id = (int) db()->lastInsertId();
-        flash('success', 'Nuevo temporizador iniciado con los mismos datos.');
+        flash('success', 'Nuevo temporizador iniciado con el mismo cliente y motivo.');
         redirect("temporizador.php?id=$id");
 
     // ----------------------------------------------- Marcar facturado (uno)
     case 'facturado':
         $f = requireOwned('fichajes', $_POST['id'] ?? null);
         $valor = input('valor') === '1' ? 1 : 0;
-        [$guard, $gp] = writeGuard();
-        query(
-            "UPDATE fichajes SET facturado = :v, facturado_en = IF(:v2 = 1, COALESCE(facturado_en, CURDATE()), NULL) WHERE id = :id $guard",
-            [':v' => $valor, ':v2' => $valor, ':id' => $f['id']] + $gp
-        );
+        $falta = $valor && !puedeFacturarse((int) $f['cliente_id'], (bool) $f['personal'], $f);
+        $falta || marcarFacturado((int) $f['id'], (bool) $valor);
         if ($ajax) {
-            responderJson(['ok' => true, 'facturado' => $valor]);
+            responderJson(['ok' => !$falta, 'facturado' => $falta ? 0 : $valor]);
+        }
+        if ($falta) {
+            flash('warning', faltaEnFm((int) $f['cliente_id']) ? AVISO_SIN_VINCULO : 'Cierra antes la intervención: su cliente ya está en FileMaker.');
+            volver('fichajes.php');
         }
         flash('success', $valor ? 'Marcado como facturado.' : 'Marcado como pendiente de facturar.');
         volver('fichajes.php');
@@ -255,17 +292,18 @@ switch ($accion) {
     case 'facturar_lote':
         $ids = array_filter(array_map('intval', (array) ($_POST['ids'] ?? [])), fn ($i) => $i > 0);
         $valor = input('valor') === '1' ? 1 : 0;
-        $n = 0;
-        [$guard, $gp] = writeGuard();
+        $n = $sin = 0;
         foreach (array_unique($ids) as $id) {
-            if (findOwned('fichajes', $id)) {     // ignora en silencio los que no son suyos
-                $n += query(
-                    "UPDATE fichajes SET facturado = :v, facturado_en = IF(:v2 = 1, COALESCE(facturado_en, CURDATE()), NULL) WHERE id = :id $guard",
-                    [':v' => $valor, ':v2' => $valor, ':id' => $id] + $gp
-                )->rowCount();
+            if ($f = findOwned('fichajes', $id)) {     // ignora en silencio los que no son suyos
+                if ($valor && !$f['facturado'] && !puedeFacturarse((int) $f['cliente_id'], (bool) $f['personal'], $f)) {
+                    $sin++;
+                    continue;
+                }
+                $n += (int) marcarFacturado($id, (bool) $valor);
             }
         }
         flash('success', $n === 1 ? '1 fichaje actualizado.' : "$n fichajes actualizados.");
+        $sin && flash('warning', ($sin === 1 ? '1 no se ha marcado' : "$sin no se han marcado") . ': falta su cliente en FileMaker o cerrar la intervención.');
         volver('fichajes.php');
 
     default:

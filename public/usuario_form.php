@@ -4,10 +4,10 @@ requireAdmin();
 
 $id     = intParam($_GET, 'id');
 $editar = $id !== null;
-$u = ['nombre' => '', 'email' => '', 'rol' => 'usuario', 'activo' => 1, 'debe_cambiar_password' => 1];
+$u = ['nombre' => '', 'email' => '', 'rol' => 'usuario', 'activo' => 1, 'debe_cambiar_password' => 1, 'fm_tecnico' => ''];
 
 if ($editar) {
-    $u = query('SELECT id, nombre, email, rol, activo, debe_cambiar_password, bloqueado_hasta FROM usuarios WHERE id = :id', [':id' => $id])->fetch();
+    $u = query('SELECT id, nombre, email, rol, fm_tecnico, activo, debe_cambiar_password, bloqueado_hasta FROM usuarios WHERE id = :id', [':id' => $id])->fetch();
     if (!$u) {
         abort(404, 'El usuario no existe.');
     }
@@ -27,6 +27,7 @@ if (isPost()) {
     $u['rol']    = input('rol') === 'admin' ? 'admin' : 'usuario';
     $u['activo'] = isset($_POST['activo']) ? 1 : 0;
     $u['debe_cambiar_password'] = isset($_POST['debe_cambiar_password']) ? 1 : 0;
+    $u['fm_tecnico'] = fmActivo() ? mb_strtoupper(input('fm_tecnico')) : $u['fm_tecnico'];
     $pass = (string) ($_POST['password'] ?? '');
     $rep  = (string) ($_POST['repetir'] ?? '');
 
@@ -37,6 +38,9 @@ if (isPost()) {
         $errores['email'] = 'Email no válido.';
     } elseif (query('SELECT 1 FROM usuarios WHERE email = :e AND id <> :id', [':e' => $u['email'], ':id' => $id ?? 0])->fetchColumn()) {
         $errores['email'] = 'Ya existe un usuario con ese email.';
+    }
+    if ($err = validarTecnico((string) $u['fm_tecnico'], $id ?? 0)) {
+        $errores['fm_tecnico'] = $err;
     }
     if (!$editar || $pass !== '') {
         if ($err = validarPassword($pass, $rep)) {
@@ -53,10 +57,10 @@ if (isPost()) {
     if (!$errores) {
         $params = [
             ':n' => $u['nombre'], ':e' => $u['email'], ':r' => $u['rol'],
-            ':a' => $u['activo'], ':d' => $u['debe_cambiar_password'],
+            ':a' => $u['activo'], ':d' => $u['debe_cambiar_password'], ':ft' => $u['fm_tecnico'] ?: null,
         ];
         if ($editar) {
-            $sql = 'UPDATE usuarios SET nombre = :n, email = :e, rol = :r, activo = :a, debe_cambiar_password = :d';
+            $sql = 'UPDATE usuarios SET nombre = :n, email = :e, rol = :r, activo = :a, debe_cambiar_password = :d, fm_tecnico = :ft';
             if ($pass !== '') {
                 $sql .= ', password_hash = :h, intentos_fallidos = 0, bloqueado_hasta = NULL';
                 $params[':h'] = password_hash($pass, PASSWORD_DEFAULT);
@@ -67,7 +71,7 @@ if (isPost()) {
             query($sql . ' WHERE id = :id', $params + [':id' => $id]);
             flash('success', 'Usuario actualizado.');
         } else {
-            query('INSERT INTO usuarios (nombre, email, rol, activo, debe_cambiar_password, password_hash) VALUES (:n, :e, :r, :a, :d, :h)',
+            query('INSERT INTO usuarios (nombre, email, rol, activo, debe_cambiar_password, fm_tecnico, password_hash) VALUES (:n, :e, :r, :a, :d, :ft, :h)',
                 $params + [':h' => password_hash($pass, PASSWORD_DEFAULT)]);
             flash('success', 'Usuario creado.');
         }
@@ -110,6 +114,15 @@ require __DIR__ . '/../templates/header.php';
         <label class="switch"><input type="checkbox" name="activo" <?= $u['activo'] ? 'checked' : '' ?>><span></span> Activo (puede iniciar sesión)</label>
       </div>
     </div>
+
+    <?php if (fmActivo()): ?>
+    <div class="field">
+      <label for="fm_tecnico">Id de técnico en FileMaker</label>
+      <input id="fm_tecnico" name="fm_tecnico" value="<?= e($u['fm_tecnico']) ?>" maxlength="5" placeholder="Sin indicar" autocomplete="off">
+      <small class="hint">Por ejemplo, E4. Con él se firman las horas que la aplicación anota en los bonos y tarifas planas.</small>
+      <?php if (isset($errores['fm_tecnico'])): ?><small class="error"><?= e($errores['fm_tecnico']) ?></small><?php endif; ?>
+    </div>
+    <?php endif; ?>
 
     <fieldset class="fieldset">
       <legend><?= $editar ? 'Restablecer contraseña (opcional)' : 'Contraseña' ?></legend>

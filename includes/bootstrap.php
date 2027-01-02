@@ -47,7 +47,22 @@ require __DIR__ . '/csrf.php';
 require __DIR__ . '/auth.php';
 require __DIR__ . '/ownership.php';
 require __DIR__ . '/horario.php';
+require __DIR__ . '/filemaker.php';
+require __DIR__ . '/filemaker_bonos.php';
+require __DIR__ . '/filemaker_clientes.php';
+require __DIR__ . '/filemaker_escritura.php';
+require __DIR__ . '/bonos.php';
 require __DIR__ . '/anydesk.php';
+
+// Código actualizado sin haber ejecutado su migración: se dice qué falta
+set_exception_handler(function (Throwable $ex): void {
+    error_log((string) $ex);
+    http_response_code(500);
+    if ($ex instanceof PDOException && in_array($ex->getCode(), ['42S02', '42S22'], true)) {
+        exit('Falta actualizar la base de datos: ejecuta el último archivo sql/migracion_00X (ver README).');
+    }
+    exit(APP_ENV === 'local' ? '<pre>' . e((string) $ex) . '</pre>' : 'Ha ocurrido un error. Vuelve a intentarlo.');
+});
 
 // --- CSRF: se valida en TODAS las peticiones POST, sin excepción --------------
 if (isPost() && !verifyCsrf($_POST['_csrf'] ?? null)) {

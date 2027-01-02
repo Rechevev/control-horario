@@ -1,10 +1,10 @@
 <?php
 /**
- * Proyectos de un cliente (solo admin): alta rápida desde la ficha del cliente,
+ * Proyectos de un cliente (solo admin, o el dueño si el cliente es personal): alta rápida desde la ficha del cliente,
  * edición de nombre / tarifa / estado y borrado si no tiene fichajes.
  */
 require __DIR__ . '/../includes/bootstrap.php';
-requireAdmin();
+requireLogin();
 
 $editar = isset($_GET['id']);
 $p = $editar
@@ -13,6 +13,9 @@ $p = $editar
 $cli = $p['cliente_id'] ? cliente((int) $p['cliente_id']) : null;
 if (!$cli) {
     abort(404, 'El cliente no existe.');
+}
+if ($cli['personal_de'] === null) {
+    requireAdmin();
 }
 $volverA = 'cliente_form.php?id=' . (int) $cli['id'];
 $errores = [];

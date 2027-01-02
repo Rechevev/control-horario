@@ -14,7 +14,13 @@ $activos = temporizadoresActivos($uid);
 $f = null;
 $cx = null;                                   // conexión de AnyDesk pendiente de cliente
 if (isset($_GET['conexion'])) {
-    $cx = conexionPropia(intParam($_GET, 'conexion')) ?? abort(404, 'La conexión no existe o no es tuya.');
+    $cx = conexionPropia(intParam($_GET, 'conexion'));
+    if (!$cx) {
+        // Página que quedó abierta de antes de entrar o salir del modo de pruebas, o de otro usuario
+        flash('warning', fmPruebas() ? 'Esa conexión de AnyDesk se apuntó en tus datos reales, no en la copia de pruebas. La tendrás en el temporizador al salir del modo de pruebas.'
+            : 'Esa conexión de AnyDesk no está entre las tuyas. Si la hiciste en el modo de pruebas, se quedó en la copia.');
+        redirect('temporizador.php');
+    }
     if ($cx['fichaje_id']) {
         redirect('temporizador.php?id=' . (int) $cx['fichaje_id']);
     }
@@ -41,7 +47,10 @@ if ($enMarcha) {
         'proyecto_id'     => $pro['id'] ?? '',
         'proyecto_nombre' => $pro['nombre'] ?? '',
         'coste_hora'      => decimalInput($f['coste_hora']),
+        'motivo'          => $f['motivo'] ?? '',
         'descripcion'     => $f['descripcion'] ?? '',
+        'tipo'            => $f['tipo'],
+        'personal'        => (bool) $f['personal'],
         'facturado'       => (bool) $f['facturado'],
     ];
     $segundos = max(0, time() - strtotime($f['inicio']));
@@ -57,8 +66,10 @@ if ($enMarcha) {
         'proyecto_id'     => $prev['proyecto_id'] ?? '',
         'proyecto_nombre' => $prev['proyecto_nombre'] ?? '',
         'coste_hora'      => $prev['coste_hora'] ?? '',
-        'descripcion'     => $prev['descripcion'] ?? '',
+        'motivo'          => $prev['motivo'] ?? '',
+        'tipo'            => isset(TIPOS_FICHAJE[$prev['tipo'] ?? '']) ? $prev['tipo'] : '',
         'facturado'       => isset($prev['facturado']),
+        'personal'        => ($prev['ambito'] ?? '') === 'personal',
     ];
     $segundos = 0;
     $total = null;
@@ -67,13 +78,19 @@ if ($enMarcha) {
 $habitual = null;
 if ($cx) {
     $segundos = max(0, ($cx['fin'] ? strtotime($cx['fin']) : time()) - strtotime($cx['inicio']));
-    if ($form['cliente_nombre'] === '' && ($habitual = clienteHabitual($cx['direccion'], $uid))) {
+    if ($form['cliente_nombre'] === '' && !$form['personal'] && ($habitual = clienteHabitual($cx['direccion'], $uid))) {
         $form['cliente_id'] = $habitual['id'];
         $form['cliente_nombre'] = $habitual['nombre'];
+        $form['personal'] = $habitual['personal_de'] !== null;
     }
 }
+$ambitoPersonal = $form['personal'];
+$cobroSel = (int) $form['cliente_id'] && !$ambitoPersonal ? cobroCliente((int) $form['cliente_id']) : [];
+$tipoAuto = true;         // solo se pregunta facturable o garantía; el resto se detecta
+$tipoSel  = $form['tipo'] === 'garantia' ? 'garantia' : ($cobroSel['tipo'] ?? '');
 $cxFichaje = $enMarcha ? conexionesDeFichaje((int) $f['id']) : ['total' => 0, 'fin' => null];
 $pendientes = conexionesPendientes($uid);
+$porCerrar = fichajesPorCerrar($uid);
 
 $corriendo = $enMarcha || ($cx && !$cx['fin']);
 if ($enMarcha) {
@@ -134,17 +151,19 @@ require __DIR__ . '/../templates/header.php';
         </div>
       <?php endif; ?>
 
+      <?php require __DIR__ . '/../templates/campo_ambito.php'; ?>
+
       <div class="grid-2">
         <div class="field">
           <label for="cliente_nombre">Cliente</label>
-          <div class="combo" data-combo="clientes" data-endpoint="api.php?accion=clientes">
+          <div class="combo" data-combo="clientes" <?= fmActivo() ? 'data-fm' : '' ?> data-endpoint="api.php?accion=clientes">
             <input id="cliente_nombre" name="cliente_nombre" value="<?= e($form['cliente_nombre']) ?>" placeholder="Escribe para buscar…"
-                   autocomplete="off" required role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="lista-clientes"
+                   autocomplete="off" required data-obligatorio role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="lista-clientes"
                    <?= $enMarcha || $habitual ? '' : 'autofocus' ?>>
             <input type="hidden" name="cliente_id" value="<?= e((string) $form['cliente_id']) ?>">
             <ul class="combo-list" id="lista-clientes" role="listbox" hidden></ul>
           </div>
-          <small class="hint"><?= $habitual ? 'El de tu última conexión a este equipo. Cámbialo si no es correcto.' : 'Si no existe, se creará al ' . ($cx ? 'guardar.' : 'iniciar.') ?></small>
+          <small class="hint" <?= $habitual ? '' : 'data-solo-laboral' ?>><?= $habitual ? 'El de tu última conexión a este equipo. Cámbialo si no es correcto.' : (fmActivo() ? 'Si es nuevo, escribe su nombre y elige «Cliente nuevo».' : 'Si no existe, se creará al ' . ($cx ? 'guardar.' : 'iniciar.')) ?></small>
         </div>
 
         <div class="field">
@@ -163,16 +182,23 @@ require __DIR__ . '/../templates/header.php';
         </div>
       </div>
 
+      <div class="field">
+        <label for="motivo">Motivo de la intervención</label>
+        <textarea id="motivo" name="motivo" rows="2" maxlength="500" <?= $enMarcha ? '' : 'required data-obligatorio' ?> <?= $habitual ? 'autofocus' : '' ?> placeholder="¿Qué pide o qué le pasa al cliente?"><?= e($form['motivo']) ?></textarea>
+      </div>
+
+      <?php require __DIR__ . '/../templates/campo_tipo.php'; ?>
+
       <div class="grid-2">
-        <div class="field">
+        <div class="field" data-tipos="facturable bono" <?= in_array($tipoSel, ['', 'facturable', 'bono'], true) ? '' : 'hidden' ?>>
           <label for="coste_hora">Coste por hora <span class="muted">(opcional)</span></label>
           <div class="input-suffix">
             <input id="coste_hora" name="coste_hora" value="<?= e($form['coste_hora']) ?>" inputmode="decimal" placeholder="0,00">
             <span>€/h</span>
           </div>
-          <small class="hint" data-importe data-tarifa="<?= TARIFA_BLOQUE_MIN ?>,<?= TARIFA_MINIMO_MIN ?>,<?= TARIFA_CORTESIA_MIN ?>" <?= $enMarcha && $form['coste_hora'] !== '' ? '' : 'hidden' ?>>A facturar hasta ahora: <strong data-importe-valor>—</strong></small>
+          <small class="hint" data-importe data-tarifa="<?= TARIFA_BLOQUE_MIN ?>,<?= TARIFA_MINIMO_MIN ?>,<?= TARIFA_CORTESIA_MIN ?>" <?= $enMarcha && $form['coste_hora'] !== '' && $tipoSel === 'facturable' ? '' : 'hidden' ?>>A facturar hasta ahora: <strong data-importe-valor>—</strong></small>
         </div>
-        <div class="field field-switch">
+        <div class="field field-switch" data-tipos="facturable" <?= in_array($tipoSel, ['', 'facturable'], true) ? '' : 'hidden' ?>>
           <label class="switch">
             <input type="checkbox" name="facturado" value="1" <?= $form['facturado'] ? 'checked' : '' ?>>
             <span></span> Facturado
@@ -180,10 +206,12 @@ require __DIR__ . '/../templates/header.php';
         </div>
       </div>
 
+      <?php if ($enMarcha): ?>
       <div class="field">
-        <label for="descripcion">Trabajo realizado</label>
-        <textarea id="descripcion" name="descripcion" rows="7" placeholder="Describe la asistencia realizada…"><?= e($form['descripcion']) ?></textarea>
+        <label for="descripcion">Trabajo efectuado <span class="muted">(se completa al cerrar)</span></label>
+        <textarea id="descripcion" name="descripcion" rows="6" placeholder="Puedes ir apuntándolo aquí…"><?= e($form['descripcion']) ?></textarea>
       </div>
+      <?php endif; ?>
 
       <div class="timer-actions">
         <span class="autosave muted" data-autosave-status></span>
@@ -192,7 +220,7 @@ require __DIR__ . '/../templates/header.php';
           <button class="btn btn-stop btn-lg" name="accion" value="detener"><?= icon('stop') ?> Detener</button>
         <?php elseif ($cx): ?>
           <button class="btn btn-ghost" form="form-conexion" name="accion" value="descartar_conexion"><?= icon('trash') ?> No fichar</button>
-          <button class="btn btn-start btn-lg" name="accion" value="iniciar" <?= $habitual ? 'autofocus' : '' ?>><?= icon('check') ?> Confirmar cliente</button>
+          <button class="btn btn-start btn-lg" name="accion" value="iniciar"><?= icon('check') ?> Confirmar cliente</button>
         <?php else: ?>
           <button class="btn btn-start btn-lg" name="accion" value="iniciar"><?= icon('play') ?> Iniciar</button>
         <?php endif; ?>
@@ -225,6 +253,20 @@ require __DIR__ . '/../templates/header.php';
     </section>
     <?php endif; ?>
 
+    <?php if ($porCerrar): ?>
+    <section class="card">
+      <div class="card-head"><h3>Por cerrar</h3><?php if (array_filter(array_column($porCerrar, 'falta'))): ?><a href="clientes_sincronizar.php?volver=temporizador.php" class="btn btn-sm"><?= icon('repeat') ?> Sincronizar</a><?php endif; ?></div>
+      <ul class="active-list">
+        <?php foreach ($porCerrar as $h): ?>
+          <li><a href="fichaje_cierre.php?id=<?= (int) $h['id'] ?>" class="active-info">
+            <strong><?= e($h['cliente']) ?></strong>
+            <small class="muted"><?= fecha($h['inicio'], 'd/m H:i') ?> · <?= $h['falta'] ? 'falta su ficha en FileMaker' : 'ya se puede cerrar' ?></small>
+          </a></li>
+        <?php endforeach; ?>
+      </ul>
+    </section>
+    <?php endif; ?>
+
     <section class="card">
       <div class="card-head">
         <h3>Temporizadores activos</h3>
@@ -238,7 +280,7 @@ require __DIR__ . '/../templates/header.php';
             <li class="<?= $enMarcha && (int) $a['id'] === (int) $form['id'] ? 'current' : '' ?>">
               <a href="temporizador.php?id=<?= (int) $a['id'] ?>" class="active-info">
                 <strong><?= e($a['cliente']) ?></strong>
-                <small class="muted"><?= e($a['proyecto'] ?? 'Sin proyecto') ?></small>
+                <small class="muted"><?= $a['personal'] ? 'Personal · ' : '' ?><?= e($a['proyecto'] ?? 'Sin proyecto') ?></small>
               </a>
               <span class="mini-clock" data-clock data-running data-seconds="<?= (int) $a['segundos'] ?>"><?= hms((int) $a['segundos']) ?></span>
               <?php if ($cx): ?>

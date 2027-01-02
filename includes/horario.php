@@ -149,6 +149,29 @@ function sqlClienteAmbito(bool $personal, string $alias = 'c'): string
     return $personal ? "$alias.personal_de = " . (int) currentUserId() : "$alias.personal_de IS NULL";
 }
 
+/** Clientes sin fichajes, proyectos, bonos ni albaranes (SQL): se pueden borrar sin perder nada. */
+function sqlClienteSinUso(string $alias = 'c'): string
+{
+    return '(' . implode(' AND ', array_map(
+        fn ($t) => "NOT EXISTS (SELECT 1 FROM $t x WHERE x.cliente_id = $alias.id)",
+        ['fichajes', 'proyectos', 'bonos', 'albaranes']
+    )) . ')';
+}
+
+/** Clientes que solo están en la app (SQL): los laborales que no son de FileMaker, o los personales del usuario. */
+function sqlClienteLocal(bool $personal, string $alias = 'c'): string
+{
+    return sqlClienteAmbito($personal, $alias) . ($personal ? '' : " AND $alias.fm_id IS NULL");
+}
+
+/** Borra los clientes locales sin uso. Devuelve [borrados, conservados porque tienen horas, proyectos o bonos]. */
+function eliminarClientesLocales(bool $personal): array
+{
+    $local = sqlClienteLocal($personal, 'c');
+    $n = query("DELETE c FROM clientes c WHERE $local AND " . sqlClienteSinUso('c'))->rowCount();
+    return [$n, (int) query("SELECT COUNT(*) FROM clientes c WHERE $local")->fetchColumn()];
+}
+
 /** Cliente por su id, o null si no existe o es personal de otro usuario. */
 function cliente(int $id): ?array
 {

@@ -6,6 +6,29 @@
 require __DIR__ . '/../includes/bootstrap.php';
 requireLogin();
 
+// Eliminar clientes locales: los personales, su dueño; los laborales, el admin y sincronizando antes con FileMaker
+if (isPost() && input('accion') === 'eliminar_locales') {
+    $personal = input('ambito') === 'personal';
+    if (!$personal) {
+        requireAdmin();
+        if (!fmActivo()) {
+            abort(404);
+        }
+    }
+    try {
+        // Primero se sincroniza: si FileMaker no responde no se borra nada, y los que ya están allí se unen en vez de perderse
+        $r = $personal ? null : sincronizarClientes();
+        [$n, $quedan] = eliminarClientesLocales($personal);
+        flash('success', ($n === 1 ? '1 cliente local eliminado' : "$n clientes locales eliminados")
+            . ($r ? '. Sincronizado con FileMaker: ' . ($r['nuevos'] === 1 ? '1 cliente nuevo' : "{$r['nuevos']} clientes nuevos") : '') . '.');
+        $quedan && flash('warning', ($quedan === 1 ? 'Se conserva 1 cliente local' : "Se conservan $quedan clientes locales") . ' para no perder sus fichajes, proyectos o bonos.'
+            . ($personal ? '' : ' Si ya están en FileMaker con otro nombre, júntalos en «Sincronizar con FileMaker».'));
+    } catch (FileMakerError $ex) {
+        flash('danger', 'No se ha eliminado ningún cliente. ' . $ex->getMessage());
+    }
+    redirect('clientes.php' . ($personal ? '?ambito=personal' : ''));
+}
+
 $buscar = trim((string) ($_GET['q'] ?? ''));
 $estado = isAdmin() && in_array($_GET['estado'] ?? '', ['inactivos', 'todos'], true) ? $_GET['estado'] : 'activos';
 $personal = ($_GET['ambito'] ?? '') === 'personal';
@@ -65,6 +88,13 @@ require __DIR__ . '/../templates/header.php';
       <?php endif; ?>
     </form>
     <div class="btn-row">
+      <?php if ($personal || (fmActivo() && isAdmin())): ?>
+        <form method="post" data-confirm="<?= $personal ? '¿Eliminar tus clientes personales que no tengan fichajes ni proyectos?' : '¿Eliminar los clientes que solo están en la aplicación y sincronizar con FileMaker? Los que tengan fichajes, proyectos o bonos se conservan.' ?> No se puede deshacer.">
+          <?= csrfField() ?>
+          <input type="hidden" name="accion" value="eliminar_locales"><input type="hidden" name="ambito" value="<?= $personal ? 'personal' : 'laboral' ?>">
+          <button class="btn btn-ghost text-danger"><?= icon('trash') ?> Eliminar clientes locales</button>
+        </form>
+      <?php endif; ?>
       <?php if (fmActivo() && !$personal): ?>
         <a href="clientes_sincronizar.php" class="btn"><?= icon('repeat') ?> Sincronizar con FileMaker<?= $sueltos ? " ($sueltos)" : '' ?></a>
       <?php elseif (isAdmin() && !$personal): ?><a href="clientes_importar.php" class="btn"><?= icon('upload') ?> Importar</a><?php endif; ?>

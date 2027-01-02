@@ -205,9 +205,7 @@ function sincronizarClientes(): array
         }
         // Borrados en FileMaker: los que no se han usado desaparecen y los demás quedan sin ficha, así que no se pueden facturar
         foreach ($bajas as $fm) {
-            query('DELETE c FROM clientes c WHERE c.fm_id = :f
-                      AND NOT EXISTS (SELECT 1 FROM fichajes x WHERE x.cliente_id = c.id) AND NOT EXISTS (SELECT 1 FROM proyectos x WHERE x.cliente_id = c.id)
-                      AND NOT EXISTS (SELECT 1 FROM bonos x WHERE x.cliente_id = c.id) AND NOT EXISTS (SELECT 1 FROM albaranes x WHERE x.cliente_id = c.id)', [':f' => $fm]);
+            query('DELETE c FROM clientes c WHERE c.fm_id = :f AND ' . sqlClienteSinUso('c'), [':f' => $fm]);
             query('UPDATE clientes SET fm_id = NULL, fm_tarifa = 0 WHERE fm_id = :f', [':f' => $fm]);
         }
         return ['nuevos' => count($nuevos), 'nombres' => count($nombres), 'unidos' => $unidos, 'bajas' => count($bajas)];

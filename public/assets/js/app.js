@@ -97,9 +97,13 @@ document.addEventListener('DOMContentLoaded', () => {
       this.shown = [];
       this.active = -1;
       this.selectedText = this.input.value;
+      this.fm = 'fm' in root.dataset;       // busca también en FileMaker
+      this.libre = false;                   // se ha elegido usar un nombre que no está allí
+      this.guardando = null;
 
       this.input.addEventListener('input', () => {
-        if (this.input.value !== this.selectedText) this.hidden.value = '';
+        if (this.input.value !== this.selectedText) { this.hidden.value = ''; this.libre = false; }
+        this.input.setCustomValidity('');
         this.search();
       });
       this.input.addEventListener('focus', () => this.search());
@@ -109,7 +113,30 @@ document.addEventListener('DOMContentLoaded', () => {
         const li = e.target.closest('li[data-i]');
         if (li) { e.preventDefault(); this.choose(+li.dataset.i); }
       });
-      this.search = debounce(this.search.bind(this), this.type === 'clientes' ? 150 : 0);
+      this.buscar = this.search.bind(this);
+      this.search = debounce(this.buscar, this.type === 'clientes' ? 150 : 0);
+      if (this.fm) this.input.form.addEventListener('submit', e => this.alEnviar(e), true);
+    }
+
+    // Un nombre escrito sin elegirlo de la lista quedaría sin vincular con FileMaker
+    async alEnviar(e) {
+      const q = this.input.value.trim();
+      if (!q || this.hidden.value || this.libre) return;
+      e.preventDefault();
+      e.stopImmediatePropagation();
+      const form = this.input.form, boton = e.submitter;
+      if (!this.guardando) {
+        this.input.focus();
+        await this.buscar();
+        const i = this.shown.findIndex(x => !x.nuevo && norm(x.nombre) === norm(q));
+        if (i >= 0) this.choose(i);
+      }
+      await this.guardando;
+      if (this.hidden.value) return form.requestSubmit(boton);
+      if (!this.input.validationMessage) {
+        this.input.setCustomValidity('Elige el cliente en la lista.');
+        this.input.reportValidity();
+      }
     }
 
     async search() {
@@ -124,26 +151,48 @@ document.addEventListener('DOMContentLoaded', () => {
           if (data.recientes && items.length) title = 'Usados recientemente';
         } catch { items = []; }
         if (q !== this.input.value.trim()) return;          // llegó tarde: ya se escribió otra cosa
+        if (this.fm && q.length > 1) {
+          // Lo de la app sale al momento; FileMaker tarda algo más
+          this.shown = items.map(i => ({ ...i, label: i.nombre }));
+          this.render(q, '', 'Buscando en FileMaker…');
+          let fm = { items: [], error: true };
+          try {
+            fm = await (await fetch(`api.php?accion=clientes_fm&q=${encodeURIComponent(q)}`, { headers: { Accept: 'application/json' } })).json();
+          } catch { /* sin conexión: quedan los de la app */ }
+          if (q !== this.input.value.trim() || this.hidden.value) return;
+          const ya = new Set(items.map(i => +i.id));
+          const sueltos = new Set(fm.items.map(i => i.suelto_id).filter(Boolean));
+          const marcado = this.shown[this.active];
+          items = items.filter(i => !sueltos.has(+i.id)).concat(fm.items.filter(i => !i.id || !ya.has(+i.id)));
+          this.completar(q, items);
+          this.render(q, '', fm.error ? 'FileMaker no responde: solo salen los clientes ya guardados aquí' : '',
+            marcado ? this.shown.findIndex(i => i.id && i.id === marcado.id) : -1);
+          return;
+        }
       } else {
         items = this.items.filter(p => !q || norm(p.nombre).includes(norm(q)));
         if (!q && items.length) title = 'Proyectos del cliente';
       }
-      const exact = items.some(i => norm(i.nombre) === norm(q));
-      this.shown = items.map(i => ({ ...i, label: i.nombre }));
-      if (q && !exact) this.shown.push({ nuevo: true, label: q });
+      this.completar(q, items);
       this.render(q, title);
     }
 
-    render(q, title) {
-      if (!this.shown.length || document.activeElement !== this.input) return this.close();
-      this.active = this.shown.length && !this.shown[0].nuevo ? 0 : -1;
+    completar(q, items) {
+      const exact = items.some(i => norm(i.nombre) === norm(q));
+      this.shown = items.map(i => ({ ...i, label: i.nombre }));
+      if (q && !exact) this.shown.push({ nuevo: true, label: q });
+    }
+
+    render(q, title, nota = '', activo = -1) {
+      if ((!this.shown.length && !nota) || document.activeElement !== this.input) return this.close();
+      this.active = activo >= 0 ? activo : this.shown.length && !this.shown[0].nuevo ? 0 : -1;
       this.list.innerHTML = (title ? `<li class="combo-title">${esc(title)}</li>` : '') + this.shown.map((it, i) => {
-        if (it.nuevo) return `<li data-i="${i}" class="combo-new" role="option">+ Crear ${this.type === 'clientes' ? 'cliente' : 'proyecto'} «${esc(it.label)}»</li>`;
+        if (it.nuevo) return `<li data-i="${i}" class="combo-new" role="option">${this.fm ? `Usar «${esc(it.label)}» aunque no esté en FileMaker` : `+ Crear ${this.type === 'clientes' ? 'cliente' : 'proyecto'} «${esc(it.label)}»`}</li>`;
         const extra = this.type === 'clientes'
-          ? (it.nif ? `<small>${esc(it.nif)}</small>` : '')
+          ? (it.fm ? `<small>FileMaker n.º ${esc(it.fm)}</small>` : it.suelto ? '<small>sin vincular</small>' : it.nif ? `<small>${esc(it.nif)}</small>` : '')
           : `<small>${it.segundos > 0 ? esc(it.total) : 'sin horas'}${it.coste ? ' · ' + esc(it.coste) + ' €/h' : ''}</small>`;
         return `<li data-i="${i}" role="option"><span>${highlight(it.label, q)}</span>${extra}</li>`;
-      }).join('');
+      }).join('') + (nota ? `<li class="combo-nota" role="status">${esc(nota)}</li>` : '');
       this.list.hidden = false;
       this.input.setAttribute('aria-expanded', 'true');
       this.paint();
@@ -160,11 +209,13 @@ document.addEventListener('DOMContentLoaded', () => {
         e.preventDefault();
         if (!open) return this.search();
         const n = this.shown.length;
+        if (!n) return;
         this.active = (this.active + (e.key === 'ArrowDown' ? 1 : -1) + n) % n;
         this.paint();
       } else if (e.key === 'Enter' && open) {
         e.preventDefault();
-        this.choose(this.active >= 0 ? this.active : this.shown.length - 1);
+        // Con FileMaker, Intro no da de alta un nombre suelto: hay que elegirlo con las flechas o el ratón
+        if (this.active >= 0 || !this.fm) this.choose(this.active >= 0 ? this.active : this.shown.length - 1);
       } else if (e.key === 'Escape' && open) {
         e.preventDefault();
         this.close();
@@ -176,9 +227,34 @@ document.addEventListener('DOMContentLoaded', () => {
       if (!it) return;
       this.input.value = it.label;
       this.selectedText = it.label;
-      this.hidden.value = it.nuevo ? '' : it.id;
+      this.libre = !!it.nuevo;
+      this.input.setCustomValidity('');
+      this.hidden.value = it.nuevo || it.fm ? '' : it.id;
       this.close();
+      if (it.fm) { this.root.dispatchEvent(new CustomEvent('combo:guardando')); this.guardando = this.guardarFm(it).finally(() => { this.guardando = null; }); return; }
       this.root.dispatchEvent(new CustomEvent('combo:change', { bubbles: true, detail: it }));
+    }
+
+    // Cliente de FileMaker que aún no está en la app: se guarda con su número
+    async guardarFm(it) {
+      let error = 'No se ha podido guardar. Vuelve a elegirlo.';
+      try {
+        const body = new FormData();
+        body.set('accion', 'cliente_fm');
+        body.set('fm_id', it.fm);
+        body.set('_csrf', this.input.form.querySelector('input[name=_csrf]').value);
+        const d = await (await fetch('api.php', { method: 'POST', body, headers: { Accept: 'application/json' } })).json();
+        if (this.input.value !== it.label) return;          // ya se está escribiendo otro
+        if (d.item) {
+          this.set(d.item.nombre, d.item.id);
+          this.root.dispatchEvent(new CustomEvent('combo:change', { bubbles: true, detail: { ...d.item, label: d.item.nombre } }));
+          return;
+        }
+        error = d.error || error;
+      } catch { /* queda el mensaje */ }
+      this.root.dispatchEvent(new CustomEvent('combo:fallo'));
+      this.input.setCustomValidity(error);
+      this.input.reportValidity();
     }
 
     set(value, id) {
@@ -226,14 +302,20 @@ document.addEventListener('DOMContentLoaded', () => {
     });
     const auto = tipo && 'destino' in tipo.dataset;
     let destinoTexto = tipo?.value === 'garantia' ? '' : saldo?.textContent ?? '';
+    let enlace = '';        // para vincular el cliente con FileMaker
     const paintDestino = () => {
       paintTipo();
       saldo.textContent = tipo.value === 'garantia' ? saldo.dataset.garantia : destinoTexto;
       saldo.hidden = !saldo.textContent;
+      if (enlace && tipo.value !== 'garantia') {
+        const a = Object.assign(document.createElement('a'), { href: enlace, target: '_blank', textContent: 'Elegir cliente' });
+        saldo.append(' ', a);
+      }
     };
-    const ponerDestino = (destino, texto) => {
+    const ponerDestino = (destino, texto, vincular) => {
       if (auto) tipo.dataset.destino = destino;
       destinoTexto = texto || '';
+      enlace = vincular || '';
       paintDestino();
     };
     tipo?.addEventListener('change', paintDestino);
@@ -250,9 +332,12 @@ document.addEventListener('DOMContentLoaded', () => {
         const d = await res.json();
         if (d.tipo) r = d;
       } catch { /* queda lo que ya se sabía */ }
-      if (n === consulta) ponerDestino(r.tipo, r.texto);
+      if (n === consulta) ponerDestino(r.tipo, r.texto, r.vincular);
     }
 
+    // Mientras se guarda, que no quede a la vista el bono del cliente anterior
+    cRoot.addEventListener('combo:guardando', () => { consulta++; if (tipo) ponerDestino('facturable', 'Mirando en FileMaker si tiene bono o tarifa plana…'); });
+    cRoot.addEventListener('combo:fallo', () => { if (tipo) ponerDestino('facturable', ''); });
     cRoot.addEventListener('combo:change', async e => {
       const it = e.detail;
       if (tipo) {

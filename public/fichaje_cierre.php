@@ -253,7 +253,7 @@ require __DIR__ . '/../templates/header.php';
 
   <?php if ($avisoFm !== null): ?>
     <div class="alert alert-warning"><?= e($avisoFm) ?>
-      <?php if (isAdmin()): ?><a href="cliente_form.php?id=<?= $cid ?>">Ficha del cliente</a><?php endif; ?></div>
+      <?php if ($avisoFm === AVISO_SIN_VINCULO): ?><a href="clientes_vincular.php?<?= e(http_build_query(['id' => $cid, 'volver' => "fichaje_cierre.php?id=$id&volver=" . urlencode($volver)])) ?>">Elegir cliente</a><?php endif; ?></div>
   <?php endif; ?>
   <?php if ($avisoTarifa): ?><div class="alert alert-warning">No se ha podido leer la tarifa plana de FileMaker. Comprueba la conexión antes de confirmar.</div><?php endif; ?>
   <form method="post" class="form cierre-form" id="cierre-form">

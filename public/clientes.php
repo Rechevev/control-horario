@@ -45,6 +45,7 @@ $clientes = query(
     $params + $ownParams
 )->fetchAll();
 
+$sueltos = fmActivo() && isAdmin() ? count(clientesSinVincular()) : 0;
 $etiquetaHoras = !isAdmin() ? 'Mis horas' : (viewingUserId() === null ? 'Horas (todos)' : 'Horas');
 $pageTitle = 'Clientes';
 require __DIR__ . '/../templates/header.php';
@@ -62,6 +63,7 @@ require __DIR__ . '/../templates/header.php';
       <?php endif; ?>
     </form>
     <div class="btn-row">
+      <?php if ($sueltos): ?><a href="clientes_vincular.php" class="btn">Vincular con FileMaker (<?= $sueltos ?>)</a><?php endif; ?>
       <?php if (isAdmin()): ?><a href="clientes_importar.php" class="btn"><?= icon('upload') ?> Importar</a><?php endif; ?>
       <a href="cliente_form.php" class="btn btn-primary"><?= icon('plus') ?> Nuevo cliente</a>
     </div>
@@ -94,6 +96,7 @@ require __DIR__ . '/../templates/header.php';
             <?php if (!$c['activo']): ?><span class="badge">inactivo</span><?php endif; ?>
             <?php if ($c['tipo_sugerido'] === 'tarifa_plana'): ?><?= badgeTipo('tarifa_plana') ?><?php endif; ?>
             <?php if ($c['bonos'] > 0): ?><a class="badge badge-primary" href="bonos.php?cliente=<?= (int) $c['id'] ?>&estado=todos"><?= $c['saldo'] > 0 ? 'Bono: ' . e(horasMin($c['saldo'])) : 'Bono agotado' ?></a><?php endif; ?>
+            <?php if (fmActivo() && $c['fm_id'] === null && $c['activo']): ?><a class="badge badge-warning" href="clientes_vincular.php?id=<?= (int) $c['id'] ?>">sin vincular</a><?php endif; ?>
             <?php if ($c['nif']): ?><div class="muted small"><?= e($c['nif']) ?></div><?php endif; ?>
           </td>
           <td class="small">

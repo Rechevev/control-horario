@@ -314,7 +314,7 @@ function crearParteFm(array $f): ?string
     try {
         $fmId = fmIdCliente((int) $f['cliente_id']);
         if ($fmId === null) {
-            return 'Este cliente no está vinculado con FileMaker. Un administrador puede indicar su número en la ficha del cliente.';
+            return AVISO_SIN_VINCULO;
         }
         // Partes que ya son de otra intervención: un reintento no debe tomarlos por el suyo
         $ajenos = array_map('intval', query(
@@ -535,7 +535,7 @@ function crearBonoFm(int $clienteId, int $horas, string $tecnico): ?string
         try {
             $fmId = fmIdCliente($clienteId);
             if ($fmId === null) {
-                return 'Este cliente no está vinculado con FileMaker.';
+                return AVISO_SIN_VINCULO;
             }
             $bonos = fmAbrir('bonos');
             query('UPDATE clientes SET fm_bono_pedido = 1 WHERE id = :c', [':c' => $clienteId]);

@@ -76,13 +76,11 @@ function fmIdCliente(int $clienteId): ?int
     if ($c['fm_id'] !== null) {
         return (int) $c['fm_id'];
     }
-    // Los caracteres con significado en las búsquedas de FileMaker van con barra delante
-    $nombre = preg_replace('/([\\\\@*#?!=<>"~≤≥…])/u', '\\\\$1', $c['nombre']);
     $r = array_filter(
-        fmBuscar('clientes', 'ClienteLista', ['NombreEmpresa' => "==$nombre"]),
+        fmBuscar('clientes', 'ClienteLista', ['NombreEmpresa' => '==' . fmLiteral($c['nombre'])]),
         fn ($x) => nombreNormalizado((string) $x['fieldData']['NombreEmpresa']) === nombreNormalizado($c['nombre'])
     );
-    if (count($r) !== 1) {          // ninguno, o dos iguales: lo indica el admin en su ficha
+    if (count($r) !== 1) {          // ninguno, o dos iguales: se elige en clientes_vincular.php
         return null;
     }
     $fmId = (int) reset($r)['fieldData']['__pKCliente'];
@@ -135,7 +133,7 @@ function sincronizarBonos(int $clienteId, bool $releer = false): ?string
     try {
         $fmId = fmIdCliente($clienteId);
         if ($fmId === null) {
-            return $hechos[$clienteId] = 'Este cliente no está vinculado con FileMaker. Un administrador puede indicar su número en la ficha del cliente.';
+            return $hechos[$clienteId] = AVISO_SIN_VINCULO;
         }
         $filas = fmBuscar('bonos', 'BonosDeClientes', ['id_Cliente' => "==$fmId"]);
     } catch (FileMakerError $ex) {

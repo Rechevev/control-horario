@@ -156,7 +156,7 @@ require __DIR__ . '/../templates/header.php';
     <div class="grid-2">
       <div class="field">
         <label for="cliente_nombre">Cliente</label>
-        <div class="combo" data-combo="clientes" data-endpoint="api.php?accion=clientes">
+        <div class="combo" data-combo="clientes" <?= fmActivo() ? 'data-fm' : '' ?> data-endpoint="api.php?accion=clientes">
           <input id="cliente_nombre" name="cliente_nombre" value="<?= e($v['cliente_nombre']) ?>" placeholder="Escribe para buscar…"
                  autocomplete="off" required role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="lista-clientes">
           <input type="hidden" name="cliente_id" value="<?= e((string) $v['cliente_id']) ?>">

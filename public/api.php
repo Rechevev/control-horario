@@ -2,6 +2,8 @@
 /**
  * Endpoints JSON para el temporizador (buscador de clientes/proyectos y ping).
  *   api.php?accion=clientes&q=texto
+ *   api.php?accion=clientes_fm&q=texto   (los de FileMaker)
+ *   POST accion=cliente_fm, fm_id=125    (guarda en la app ese cliente de FileMaker y devuelve su id)
  *   api.php?accion=proyectos&cliente_id=5
  *   api.php?accion=cobro&cliente_id=5   (mira en FileMaker si tiene bono o tarifa plana)
  *   api.php?accion=conexion&id=5 | &fichaje=8   (¿ha terminado ya la conexión de AnyDesk?)
@@ -31,8 +33,24 @@ function conCobro(array $clientes): array
         $cobro = cobroCliente((int) $c['id']);
         $c['tipo']  = $cobro['tipo'];
         $c['saldo'] = textoDestino($cobro);
+        $c['suelto'] = fmActivo() && $c['fm_id'] === null;
     }
     return $clientes;
+}
+
+if (isPost()) {
+    $fmId = intParam($_POST, 'fm_id');
+    if (input('accion') !== 'cliente_fm' || !$fmId || !fmActivo()) {
+        http_response_code(400);
+        json(['error' => 'Acción no válida']);
+    }
+    try {
+        $id = clienteDesdeFm($fmId);
+        json($id ? ['item' => conCobro([cliente($id)])[0]] : ['error' => 'Ese cliente ya no está en FileMaker.']);
+    } catch (FileMakerError $ex) {
+        error_log('FileMaker: ' . $ex->getMessage());
+        json(['error' => 'FileMaker no responde. Vuelve a intentarlo.']);
+    }
 }
 
 switch ($_GET['accion'] ?? '') {
@@ -42,7 +60,7 @@ switch ($_GET['accion'] ?? '') {
         if ($q === '') {
             // Sin texto: los clientes que el usuario ha usado últimamente
             $filas = query(
-                'SELECT c.id, c.nombre, c.nif
+                'SELECT c.id, c.nombre, c.nif, c.fm_id
                    FROM clientes c
                    JOIN (SELECT cliente_id, MAX(inicio) AS ult FROM fichajes WHERE usuario_id = :u GROUP BY cliente_id) r
                      ON r.cliente_id = c.id
@@ -54,13 +72,36 @@ switch ($_GET['accion'] ?? '') {
         }
         $like = likeEscape($q);
         $filas = query(
-            "SELECT id, nombre, nif FROM clientes
+            "SELECT id, nombre, nif, fm_id FROM clientes
               WHERE activo = 1 AND (nombre LIKE :q1 OR nif LIKE :q2)
               ORDER BY (nombre LIKE :q3) DESC, nombre
               LIMIT 15",
             [':q1' => "%$like%", ':q2' => "$like%", ':q3' => "$like%"]
         )->fetchAll();
         json(['recientes' => false, 'items' => conCobro($filas)]);
+
+    case 'clientes_fm':
+        $q = trim((string) ($_GET['q'] ?? ''));
+        if (!fmActivo() || mb_strlen($q) < 2) {
+            json(['items' => []]);
+        }
+        session_write_close();      // FileMaker puede tardar: que no bloquee el resto de páginas
+        try {
+            $filas = fmBuscarClientes($q);
+        } catch (FileMakerError $ex) {
+            error_log('FileMaker: ' . $ex->getMessage());
+            json(['items' => [], 'error' => true]);
+        }
+        $items = [];
+        foreach ($filas as $x) {
+            $c = query('SELECT id, nombre, nif, fm_id, activo FROM clientes WHERE fm_id = :f', [':f' => $x['fm']])->fetch();
+            if (!$c) {
+                $items[] = $x + ['suelto_id' => sueltoConNombre($x['nombre'])];      // al elegirlo se vincula ese
+            } elseif ($c['activo']) {
+                $items[] = conCobro([$c])[0];
+            }
+        }
+        json(['items' => $items]);
 
     case 'proyectos':
         $cid = intParam($_GET, 'cliente_id');
@@ -92,7 +133,8 @@ switch ($_GET['accion'] ?? '') {
         }
         session_write_close();      // FileMaker puede tardar: que no bloquee el resto de páginas
         $cobro = detectarCobro($cid);
-        json(['tipo' => $cobro['tipo'], 'texto' => $cobro['aviso'] ?? textoDestino($cobro), 'aviso' => $cobro['aviso'] !== null]);
+        json(['tipo' => $cobro['tipo'], 'texto' => $cobro['aviso'] ?? textoDestino($cobro), 'aviso' => $cobro['aviso'] !== null,
+            'vincular' => $cobro['aviso'] === AVISO_SIN_VINCULO ? "clientes_vincular.php?id=$cid" : null]);
 
     case 'conexion':
         $fid = intParam($_GET, 'fichaje');

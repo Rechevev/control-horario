@@ -29,6 +29,7 @@ control-horario/
 │   ├── bonos.php               ← tipos de intervención, reparto en bonos y albaranes
 │   ├── filemaker.php           ← conexión con FileMaker (Data API)
 │   ├── filemaker_bonos.php     ← bonos y tarifas planas leídos de FileMaker
+│   ├── filemaker_clientes.php  ← buscar los clientes de FileMaker y vincularlos
 │   ├── filemaker_escritura.php ← líneas, bonos y albaranes que la app escribe allí
 │   ├── importar.php            ← lectura de CSV y XLSX sin librerías
 │   ├── anydesk.php             ← conexiones de AnyDesk en la web (pendientes, cliente habitual)
@@ -42,7 +43,7 @@ control-horario/
 │   ├── fichaje_fm.php          ← lo anotado en FileMaker y lo que falta
 │   ├── bonos.php, bono.php, bono_form.php, albaranes.php, albaran.php, tarifas_planas.php
 │   ├── exportar_ics.php, exportar_csv.php
-│   ├── clientes.php, cliente_form.php, proyecto_form.php, clientes_importar.php
+│   ├── clientes.php, cliente_form.php, proyecto_form.php, clientes_importar.php, clientes_vincular.php
 │   ├── api.php                 ← JSON del buscador (clientes, proyectos) y ping de sesión
 │   └── login.php, logout.php, perfil.php, usuarios.php…   ← plantilla
 ├── sql/
@@ -177,7 +178,8 @@ Consignar registros/peticiones [ Con diálogo: Desactivado ]
 /Applications/XAMPP/xamppfiles/bin/mysql -u root control_horario < sql/migracion_007_parte_garantia.sql
 /Applications/XAMPP/xamppfiles/bin/mysql -u root control_horario < sql/migracion_008_lugar.sql
 ```
-- **Vincular clientes:** *Bonos > Actualizar desde FileMaker* lee los bonos y tarifas abiertos y une los clientes que se llaman igual en los dos sitios. Los demás se unen con el **N.º de cliente en FileMaker** de su ficha (admin).
+- **Clientes:** el buscador mira también en FileMaker (presentación `ClienteLista`, solo número y nombre). Al elegir uno se guarda en la app con su número, que es lo que los une aunque se llamen distinto. Si FileMaker no responde se puede fichar igual: a los clientes ya guardados o escribiendo el nombre y eligiendo «Usar … aunque no esté en FileMaker». Hasta vincularlo, esa intervención no se puede cerrar contra un bono, una tarifa plana o un parte.
+- **Vincular los que ya había:** *Clientes > Vincular con FileMaker* (admin) une de una vez los que se llaman igual, sin contar tildes, puntuación ni «S.L.» o «SL», y enseña los parecidos para elegir. Uno suelto lo puede vincular cualquier técnico desde el aviso al fichar o al cerrar. El número se puede cambiar en la ficha del cliente (admin).
 - **Al cerrar una intervención** se lee el bono en ese momento. Saldo = `LimiteHorasBono` - `horasTotales` - horas de la app aún **por anotar** en FileMaker. Solo cuentan los bonos con `isEstadoBono = 1`. Sin conexión no se descuenta nada: el tiempo queda guardado y se cierra después.
 - **Por anotar / Anotado:** al pasar las horas a la línea del bono en FileMaker, márcalo en la ficha del bono para no contarlas dos veces. Una intervención anotada no se puede cambiar ni borrar aquí.
 - Los bonos y albaranes nuevos se crean en FileMaker, a mano o desde la app (siguiente apartado). Los que ya tuviera la app no se borran, pero no se muestran mientras `FM_BONOS` esté activo.

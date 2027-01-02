@@ -28,12 +28,16 @@ require __DIR__ . '/../../includes/filemaker.php';
 require __DIR__ . '/comun_config.php';
 require __DIR__ . '/../anydesk/comun.php';
 
-/** Copia los id de técnico que falten en los usuarios de $a. */
-function copiarTecnicos(string $de, string $a): void
+/** Copia los id de técnico y los vínculos de clientes con FileMaker que falten en $a. Los números son los mismos en la copia y en el original. */
+function copiarVinculos(string $de, string $a): void
 {
     $id = fn (string $n) => '`' . str_replace('`', '``', $n) . '`';
-    conectarBD($a)->exec('UPDATE usuarios u JOIN ' . $id($de) . '.usuarios o ON o.id = u.id AND o.email = u.email
+    $pdo = conectarBD($a);
+    $pdo->exec('UPDATE usuarios u JOIN ' . $id($de) . '.usuarios o ON o.id = u.id AND o.email = u.email
                              SET u.fm_tecnico = o.fm_tecnico WHERE u.fm_tecnico IS NULL AND o.fm_tecnico IS NOT NULL');
+    // IGNORE: si ese número ya es de otro cliente, se queda como está
+    $pdo->exec('UPDATE IGNORE clientes c JOIN ' . $id($de) . '.clientes o ON o.id = c.id AND o.nombre = c.nombre
+                   SET c.fm_id = o.fm_id WHERE c.fm_id IS NULL AND o.fm_id IS NOT NULL');
 }
 
 function avisarVigilante(): void
@@ -50,9 +54,9 @@ if ($orden === 'desactivar') {
     }
     unlink($real);
     try {
-        copiarTecnicos(DB_NAME, preg_replace('/_pruebas$/', '', DB_NAME));
+        copiarVinculos(DB_NAME, preg_replace('/_pruebas$/', '', DB_NAME));
     } catch (PDOException $ex) {
-        echo 'No se han podido conservar los id de técnico: ' . $ex->getMessage() . "\n";
+        echo 'No se han podido conservar los id de técnico y los clientes vinculados: ' . $ex->getMessage() . "\n";
     }
     avisarVigilante();
     exit("Modo de pruebas desactivado: la aplicación vuelve a tus datos reales y a tu configuración de antes.\n");
@@ -98,7 +102,7 @@ try {
         }
         echo "Copia de la base de datos creada: $pruebas (" . count($tablas) . " tablas).\n";
     } else {
-        copiarTecnicos(DB_NAME, $pruebas);
+        copiarVinculos(DB_NAME, $pruebas);
         echo "Se usa la copia de la base de datos de la última vez: $pruebas.\n";
     }
 } catch (PDOException $ex) {

@@ -12,7 +12,7 @@ if (isPost() && input('accion') === 'actualizar' && fmActivo()) {
         flash('success', "Leído de FileMaker: {$r['bonos']} bonos y {$r['tarifas']} tarifas planas abiertos.");
         if ($r['sin']) {
             flash('warning', 'Clientes de FileMaker con bono o tarifa que no están vinculados con la aplicación (' . count($r['sin']) . '): '
-                . implode(', ', array_slice($r['sin'], 0, 8)) . (count($r['sin']) > 8 ? '…' : '') . '. Impórtalos o indica su número en la ficha del cliente.');
+                . implode(', ', array_slice($r['sin'], 0, 8)) . (count($r['sin']) > 8 ? '…' : '') . '. Se vinculan solos al elegirlos en el buscador; para los que ya tienes aquí con otro nombre, usa Clientes > Vincular con FileMaker.');
         }
     } catch (FileMakerError $ex) {
         flash('danger', $ex->getMessage());

@@ -7,6 +7,7 @@ En los comandos, `php` es `/Applications/XAMPP/xamppfiles/bin/php`, y se lanzan 
 ## Antes de empezar
 
 - [ ] Probados desde la app, en las copias: bono con saldo, bono que se acaba, tarifa plana, cliente con bono y tarifa, y partes.
+- [ ] *Clientes > Vincular con FileMaker*: sin dudosos que se usen a menudo. Lo vinculado en las pruebas se conserva al salir de ellas.
 - [ ] Fuera del modo de pruebas: `php scripts/filemaker/modo_pruebas.php desactivar`.
 
 ## 1. Copia de seguridad

@@ -110,9 +110,8 @@ final class FileMaker
      * Solo trae las líneas de $portal (hasta 1000 por registro), o ninguna si se omite.
      * $desde: posición del primero (la última es total()).
      */
-    public function registros(string $presentacion, ?string $portal = null, int $desde = 1): Generator
+    public function registros(string $presentacion, ?string $portal = null, int $desde = 1, int $pagina = 100): Generator
     {
-        $pagina = 100;
         $opciones = ['portal' => json_encode($portal === null ? [] : [$portal], JSON_UNESCAPED_UNICODE)];
         if ($portal !== null) {
             $opciones["_limit.$portal"] = 1000;

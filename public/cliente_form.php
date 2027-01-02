@@ -97,8 +97,16 @@ if (isPost() && input('accion') !== 'borrar') {
         query('INSERT INTO clientes (nombre, nif, email, telefono, notas, activo, tipo_habitual, cuota_mensual, fm_id, creado_por)
                VALUES (:n, :nif, :e, :t, :no, :a, :th, :cm, :fm, :u)',
             $datos + [':u' => currentUserId()]);
+        $id = (int) db()->lastInsertId();
         flash('success', 'Cliente creado.');
-        redirect(isAdmin() ? 'cliente_form.php?id=' . (int) db()->lastInsertId() : 'clientes.php');
+        $destino = isAdmin() ? "cliente_form.php?id=$id" : 'clientes.php';
+        try {
+            if (fmActivo() && $c['fm_id'] === null && fmIdCliente($id) === null) {
+                redirect('clientes_vincular.php?' . http_build_query(['id' => $id, 'volver' => $destino]));     // no hay uno igual en FileMaker: elegirlo
+            }
+        } catch (FileMakerError) {      // sin conexión: se vincula más tarde
+        }
+        redirect($destino);
     }
 }
 
@@ -169,7 +177,7 @@ require __DIR__ . '/../templates/header.php';
           <label for="fm_id">N.º de cliente en FileMaker</label>
           <input id="fm_id" name="fm_id" value="<?= e((string) $c['fm_id']) ?>" inputmode="numeric" placeholder="Se busca solo por el nombre">
           <?php if (isset($errores['fm_id'])): ?><small class="error"><?= e($errores['fm_id']) ?></small>
-          <?php else: ?><small class="hint">Solo hace falta si el nombre no es igual en los dos sitios.</small><?php endif; ?>
+          <?php else: ?><small class="hint"><?php if ($editar && $c['fm_id'] === null): ?><a href="clientes_vincular.php?id=<?= (int) $c['id'] ?>&volver=<?= urlencode('cliente_form.php?id=' . (int) $c['id']) ?>">Buscarlo por el nombre</a><?php else: ?>Es lo que une este cliente con el de FileMaker, aunque se llamen distinto.<?php endif; ?></small><?php endif; ?>
         </div>
       <?php endif; ?>
       <label class="switch"><input type="checkbox" name="activo" value="1" <?= $c['activo'] ? 'checked' : '' ?>><span></span> Activo (aparece en el buscador del temporizador)</label>

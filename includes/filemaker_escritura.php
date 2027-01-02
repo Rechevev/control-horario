@@ -6,7 +6,8 @@ declare(strict_types=1);
  *  LO QUE LA APP ESCRIBE EN FILEMAKER
  * =============================================================================
  *  Líneas de bono y de tarifa plana, bonos nuevos y su albarán. Apagado por
- *  defecto (FM_ESCRIBIR) y, de momento, solo en las copias (FM_SUFIJO).
+ *  defecto: en las copias se enciende con modo_pruebas.php y en los archivos
+ *  reales, con escritura_real.php (ver fmEscribe()).
  *
  *  Por la Data API no se activan los guiones que FileMaker lanza al escribir a mano
  *  en una presentación. Por eso la app pone también horasTotales (la suma de las
@@ -188,13 +189,18 @@ function fmPruebas(): bool
 }
 
 /**
- * ¿Escribe la app en FileMaker? Solo en las copias y con una base de datos MySQL aparte:
- * los números de registro de la copia y del original coinciden y no deben mezclarse.
+ * ¿Escribe la app en FileMaker? En las copias, con FM_ESCRIBIR y una base de datos MySQL aparte; en los
+ * archivos reales, con FM_ESCRIBIR_REAL y la base de datos real. Los números de registro de la copia y del
+ * original coinciden, así que nunca se mezclan: con cualquier otra combinación no se escribe.
  */
 function fmEscribe(): bool
 {
-    return fmActivo() && defined('FM_ESCRIBIR') && FM_ESCRIBIR
-        && defined('FM_SUFIJO') && FM_SUFIJO === '_pruebas' && str_ends_with(DB_NAME, '_pruebas');
+    if (!fmActivo()) {
+        return false;
+    }
+    return fmPruebas()
+        ? defined('FM_ESCRIBIR') && FM_ESCRIBIR === true && FM_SUFIJO === '_pruebas' && str_ends_with(DB_NAME, '_pruebas')
+        : defined('FM_ESCRIBIR_REAL') && FM_ESCRIBIR_REAL === true && !str_ends_with(DB_NAME, '_pruebas');
 }
 
 /** Id de FileMaker del técnico de un usuario, o null si aún no se ha indicado. */

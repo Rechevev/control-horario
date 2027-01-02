@@ -25,6 +25,7 @@ if (!is_file($config) || !in_array($orden, ['activar', 'desactivar'], true)) {
 
 require $config;                                         // al desactivar, DB_NAME es la copia
 require __DIR__ . '/../../includes/filemaker.php';
+require __DIR__ . '/comun_config.php';
 require __DIR__ . '/../anydesk/comun.php';
 
 /** Copia los id de técnico que falten en los usuarios de $a. */
@@ -104,24 +105,13 @@ try {
     exit('Error con la base de datos (¿está MySQL arrancado en XAMPP?): ' . $ex->getMessage() . "\nLa configuración no se ha cambiado.\n");
 }
 
-// Cambia cada constante donde esté; si falta, la añade detrás de declare()
-$txt = $original = (string) file_get_contents($config);
-$nuevas = '';
-foreach (['DB_NAME' => $pruebas, 'FM_BONOS' => true, 'FM_SUFIJO' => '_pruebas', 'FM_ESCRIBIR' => true] as $nombre => $valor) {
-    $valor = var_export($valor, true);
-    $txt = preg_replace_callback('/^([ \t]*const[ \t]+' . $nombre . '[ \t]*=[ \t]*)[^;\n]*;/m', fn ($m) => $m[1] . $valor . ';', $txt, 1, $n);
-    $nuevas .= $n ? '' : "\nconst $nombre = $valor;";
-}
-if ($nuevas !== '') {
-    $tras = preg_match('/declare\(strict_types\s*=\s*1\);/', $txt, $m) ? $m[0] : '<' . '?php';
-    $txt = substr_replace($txt, $tras . $nuevas, strpos($txt, $tras), strlen($tras));
-}
+$original = (string) file_get_contents($config);
+$valores = ['DB_NAME' => $pruebas, 'FM_BONOS' => true, 'FM_SUFIJO' => '_pruebas', 'FM_ESCRIBIR' => true];
+$txt = ponerConstantes($original, $valores);
 if (file_put_contents($real, $original) === false || !chmod($real, 0600) || file_put_contents($config, $txt) === false) {
     exit("No se pudo guardar la configuración. Comprueba los permisos de la carpeta config.\n");
 }
-exec(escapeshellarg(PHP_BINARY) . ' -r ' . escapeshellarg('require $argv[1]; exit(DB_NAME === $argv[2] && FM_SUFIJO === "_pruebas" && FM_BONOS === true && FM_ESCRIBIR === true ? 0 : 1);')
-    . ' ' . escapeshellarg($config) . ' ' . escapeshellarg($pruebas) . ' 2>/dev/null', $salida, $codigo);
-if ($codigo !== 0) {
+if (!configCumple($config, $valores)) {
     file_put_contents($config, $original);
     unlink($real);
     exit("No he sabido cambiar config/config.php y lo he dejado como estaba.\n");

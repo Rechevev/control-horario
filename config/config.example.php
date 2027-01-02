@@ -34,7 +34,8 @@ const FM_USUARIO  = '';               // cuenta con el privilegio extendido fmre
 const FM_CLAVE    = '';
 const FM_BONOS    = false;            // true: los bonos y tarifas planas se leen de FileMaker
 const FM_SUFIJO   = '';               // '_pruebas': usa las copias bonos_pruebas, albaran_pruebas… (con una BD terminada en _pruebas)
-const FM_ESCRIBIR = false;            // true: la app anota allí las horas y crea bonos. De momento, solo en las copias
+const FM_ESCRIBIR = false;            // true: escribe en las copias (lo pone modo_pruebas.php)
+const FM_ESCRIBIR_REAL = false;       // true: escribe en los archivos reales (lo pone escritura_real.php, que antes lo comprueba todo)
 
 // --- Seguridad -------------------------------------------------------------
 const SESSION_NAME        = 'control_horario_sid';

@@ -182,7 +182,7 @@ Consignar registros/peticiones [ Con diálogo: Desactivado ]
 - **Por anotar / Anotado:** al pasar las horas a la línea del bono en FileMaker, márcalo en la ficha del bono para no contarlas dos veces. Una intervención anotada no se puede cambiar ni borrar aquí.
 - Los bonos y albaranes nuevos se crean en FileMaker, a mano o desde la app (siguiente apartado). Los que ya tuviera la app no se borran, pero no se muestran mientras `FM_BONOS` esté activo.
 
-**Escribir en FileMaker (apagado por defecto).** De momento solo funciona con las copias: exige `const FM_ESCRIBIR = true;`, `const FM_SUFIJO = '_pruebas';` y una base de datos MySQL aparte cuyo nombre termine en `_pruebas`, porque los números de registro de la copia y del original coinciden. Con cualquier otra configuración no escribe nada. Para activarlo y volver a lo de antes, sin editar nada a mano:
+**Escribir en FileMaker (apagado por defecto).** En los archivos reales se enciende y se apaga con `scripts/filemaker/escritura_real.php`; los pasos están en [docs/paso_a_filemaker_real.md](docs/paso_a_filemaker_real.md). En las copias exige `const FM_ESCRIBIR = true;`, `const FM_SUFIJO = '_pruebas';` y una base de datos MySQL aparte cuyo nombre termine en `_pruebas`, porque los números de registro de la copia y del original coinciden. Con cualquier otra configuración no escribe nada. Para activarlo y volver a lo de antes, sin editar nada a mano:
 ```bash
 /Applications/XAMPP/xamppfiles/bin/php scripts/filemaker/modo_pruebas.php activar
 /Applications/XAMPP/xamppfiles/bin/php scripts/filemaker/modo_pruebas.php desactivar

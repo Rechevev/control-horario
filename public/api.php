@@ -100,12 +100,12 @@ switch ($_GET['accion'] ?? '') {
         }
         $items = [];
         foreach ($filas as $x) {
-            $c = query('SELECT id, nombre, nif, fm_id, personal_de, activo FROM clientes WHERE fm_id = :f', [':f' => $x['fm']])->fetch();
+            $c = query('SELECT id, nombre, nif, fm_id, personal_de, activo, archivado FROM clientes WHERE fm_id = :f', [':f' => $x['fm']])->fetch();
             if ($c && $c['nombre'] !== $x['nombre']) {       // ha cambiado de nombre en FileMaker
                 vincularCliente((int) $c['id'], $x['fm'], $x['nombre']);
                 $c['nombre'] = $x['nombre'];
             }
-            if (!$c) {
+            if (!$c || $c['archivado']) {
                 $items[] = $x + ['suelto_id' => sueltoConNombre($x['nombre'])];      // al elegirlo se vincula ese
             } elseif ($c['activo']) {
                 $items[] = conCobro([$c])[0];

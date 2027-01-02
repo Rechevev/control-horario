@@ -72,7 +72,7 @@ try {
     echo "=== APLICACIÓN ===\n";
     $ver(defined('FM_BONOS') && FM_BONOS === true, 'La app lee los bonos de FileMaker (FM_BONOS)');
     $columnas = $pdo->query("SELECT CONCAT(TABLE_NAME, '.', COLUMN_NAME) FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE()")->fetchAll(PDO::FETCH_COLUMN);
-    foreach (['004' => 'bonos.fm_id', '005' => 'fm_lineas.estado', '006' => 'fichajes.motivo', '007' => 'fichajes.con_parte', '008' => 'fichajes.lugar', '009' => 'fichajes.personal'] as $n => $columna) {
+    foreach (['004' => 'bonos.fm_id', '005' => 'fm_lineas.estado', '006' => 'fichajes.motivo', '007' => 'fichajes.con_parte', '008' => 'fichajes.lugar', '009' => 'fichajes.personal', '010' => 'clientes.archivado'] as $n => $columna) {
         $ver(in_array($columna, $columnas, true), "Migración $n en " . DB_NAME);
     }
 

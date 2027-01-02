@@ -158,18 +158,25 @@ function sqlClienteSinUso(string $alias = 'c'): string
     )) . ')';
 }
 
-/** Clientes que solo están en la app (SQL): los laborales que no son de FileMaker, o los personales del usuario. */
-function sqlClienteLocal(bool $personal, string $alias = 'c'): string
+/**
+ * Vacía la lista de clientes laborales, o la de personales del usuario. Los que tienen trabajos, proyectos o bonos
+ * quedan archivados con todo lo suyo; el resto se borra. No toca FileMaker. Devuelve [quitados, de ellos archivados].
+ */
+function vaciarClientes(bool $personal): array
 {
-    return sqlClienteAmbito($personal, $alias) . ($personal ? '' : " AND $alias.fm_id IS NULL");
+    return enTransaccion(function () use ($personal): array {
+        $ambito = sqlClienteAmbito($personal, 'c') . ' AND c.archivado = 0';
+        query("SELECT c.id FROM clientes c WHERE $ambito FOR UPDATE")->fetchAll();       // que nadie les fiche a medias
+        $borrados = query("DELETE c FROM clientes c WHERE $ambito AND " . sqlClienteSinUso('c'))->rowCount();
+        $archivados = query("UPDATE clientes c SET c.activo = 0, c.archivado = 1 WHERE $ambito")->rowCount();
+        return [$borrados + $archivados, $archivados];
+    });
 }
 
-/** Borra los clientes locales sin uso. Devuelve [borrados, conservados porque tienen horas, proyectos o bonos]. */
-function eliminarClientesLocales(bool $personal): array
+/** Devuelve a la lista un cliente archivado. */
+function desarchivarCliente(int $id): void
 {
-    $local = sqlClienteLocal($personal, 'c');
-    $n = query("DELETE c FROM clientes c WHERE $local AND " . sqlClienteSinUso('c'))->rowCount();
-    return [$n, (int) query("SELECT COUNT(*) FROM clientes c WHERE $local")->fetchColumn()];
+    query('UPDATE clientes SET activo = 1, archivado = 0 WHERE id = :id AND archivado = 1', [':id' => $id]);
 }
 
 /** Cliente por su id, o null si no existe o es personal de otro usuario. */
@@ -207,6 +214,7 @@ function resolverCliente(?int $id, string $nombre, bool $personal = false): ?int
     $nombre = mb_substr($nombre, 0, 190);
     $existe = query('SELECT c.id FROM clientes c WHERE c.nombre = :n AND ' . sqlClienteAmbito($personal, 'c') . ' ORDER BY c.activo DESC, c.id LIMIT 1', [':n' => $nombre])->fetchColumn();
     if ($existe) {
+        desarchivarCliente((int) $existe);
         return (int) $existe;
     }
     query('INSERT INTO clientes (nombre, personal_de, creado_por) VALUES (:n, :p, :u)', [':n' => $nombre, ':p' => $personal ? currentUserId() : null, ':u' => currentUserId()]);

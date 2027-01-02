@@ -79,7 +79,7 @@ if ($id) {
         $n = 0;
         foreach (is_array($_POST['fm'] ?? null) ? $_POST['fm'] : [] as $cid => $fmId) {
             $nombre = (int) $fmId ? query('SELECT nombre FROM clientes WHERE fm_id = :f', [':f' => (int) $fmId])->fetchColumn() : false;
-            if ($nombre !== false && isset(clientesSinVincular()[(int) $cid])) {
+            if ($nombre !== false && isset(clientesSinVincular(true)[(int) $cid])) {
                 unirConFm((int) $cid, (int) $fmId, $nombre);
                 $n++;
             }
@@ -104,7 +104,8 @@ if ($id) {
         }
         redirect($volver);
     }
-    $sueltos = clientesSinVincular();
+    $sueltos = clientesSinVincular(true);
+    $archivados = array_diff_key($sueltos, clientesSinVincular());        // quitados de la lista, con trabajos hechos
     // Los parecidos salen de lo último que se trajo de FileMaker
     $deFm = query('SELECT fm_id, nombre FROM clientes WHERE fm_id IS NOT NULL')->fetchAll(PDO::FETCH_KEY_PAIR);
     $pares = emparejarClientes($sueltos, $deFm);
@@ -177,7 +178,7 @@ require __DIR__ . '/../templates/header.php';
       <thead><tr><th>En la aplicación</th><?php if ($conOpciones): ?><th>Parecidos en FileMaker</th><?php endif; ?><th></th></tr></thead>
       <tbody><?php foreach (array_slice($pares, 0, POR_PANTALLA, true) as $cid => $p): ?>
         <tr>
-          <td><strong><?= e($sueltos[$cid]) ?></strong></td>
+          <td><strong><?= e($sueltos[$cid]) ?></strong><?php if (isset($archivados[$cid])): ?><div class="muted small">Quitado de la lista; conserva sus trabajos</div><?php endif; ?></td>
           <?php if ($conOpciones): ?><td><?php if ($p['opciones']): ?><select name="fm[<?= (int) $cid ?>]" aria-label="Cliente de FileMaker para <?= e($sueltos[$cid]) ?>">
             <option value="">Es nuevo</option>
             <?php foreach ($p['opciones'] as $fm => $nombre): ?><option value="<?= $fm ?>"><?= e($nombre) ?> · n.º <?= $fm ?></option><?php endforeach; ?>

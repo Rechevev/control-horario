@@ -56,7 +56,8 @@ control-horario/
 │   ├── migracion_006_motivo.sql              ← motivo de la intervención (obligatoria)
 │   ├── migracion_007_parte_garantia.sql      ← si una garantía lleva parte (obligatoria)
 │   ├── migracion_008_lugar.sql               ← lugar y salida de los partes (obligatoria)
-│   └── migracion_009_personal_y_sincronizacion.sql ← laboral o personal y clientes de FileMaker (obligatoria)
+│   ├── migracion_009_personal_y_sincronizacion.sql ← laboral o personal y clientes de FileMaker (obligatoria)
+│   └── migracion_010_clientes_archivados.sql ← clientes quitados de la lista (obligatoria)
 └── scripts/
     ├── crear_admin.php
     ├── filemaker/explorar.php  ← comprueba la conexión y lista presentaciones y campos
@@ -171,7 +172,7 @@ Establecer campo [ albaranes_DetalleALBARANES::Concepto ; "BONO DE " & ALBARANES
 Consignar registros/peticiones [ Con diálogo: Desactivado ]
 ```
 
-**Usar los bonos de FileMaker.** Ejecuta las migraciones 004 a 009 (hacen falta aunque no uses FileMaker) y añade `const FM_BONOS = true;` en `config/config.php`:
+**Usar los bonos de FileMaker.** Ejecuta las migraciones 004 a 010 (hacen falta aunque no uses FileMaker) y añade `const FM_BONOS = true;` en `config/config.php`:
 ```bash
 /Applications/XAMPP/xamppfiles/bin/mysql -u root control_horario < sql/migracion_004_filemaker.sql
 /Applications/XAMPP/xamppfiles/bin/mysql -u root control_horario < sql/migracion_005_filemaker_escritura.sql
@@ -179,10 +180,11 @@ Consignar registros/peticiones [ Con diálogo: Desactivado ]
 /Applications/XAMPP/xamppfiles/bin/mysql -u root control_horario < sql/migracion_007_parte_garantia.sql
 /Applications/XAMPP/xamppfiles/bin/mysql -u root control_horario < sql/migracion_008_lugar.sql
 /Applications/XAMPP/xamppfiles/bin/mysql -u root control_horario < sql/migracion_009_personal_y_sincronizacion.sql
+/Applications/XAMPP/xamppfiles/bin/mysql -u root control_horario < sql/migracion_010_clientes_archivados.sql
 ```
 - **Clientes:** manda FileMaker. *Clientes > Sincronizar con FileMaker* (cualquier técnico) trae de la presentación `ClienteLista` los nuevos y los cambios de nombre, y une los que ya había en la app si se llaman igual, sin contar tildes, puntuación ni «S.L.» o «SL». Lo que los une es el número. El buscador mira también en FileMaker, así que un cliente recién creado allí sale sin sincronizar antes.
 - **Cliente nuevo:** si aún no está en FileMaker se puede fichar igual con «Cliente nuevo». Su tiempo cuenta, pero la intervención queda *por cerrar*: no va a bono, tarifa plana ni parte, ni se puede marcar como facturada, hasta crear allí su ficha y sincronizar.
-- **Eliminar clientes locales** (en *Clientes*): en laborales (admin) sincroniza y borra los que no están en FileMaker; en personales, los tuyos. Nunca borra los que tienen fichajes, proyectos o bonos.
+- **Eliminar clientes locales** (en *Clientes*): vacía la lista de laborales (admin) o la de tus personales. No toca FileMaker ni sincroniza. Los que tienen trabajos, proyectos o bonos quedan archivados (`clientes.archivado`) y nada de eso cambia; vuelven a la lista al sincronizar, unidos por su número, o al ficharles otra vez.
 - **Laboral o personal:** se elige al iniciar, también desde AnyDesk. Lo personal (clientes, proyectos y horas) solo está en MySQL, no consulta ni escribe FileMaker y solo lo ve su dueño, tampoco el administrador. Columnas `clientes.personal_de` y `fichajes.personal`.
 - **Al cerrar una intervención** se lee el bono en ese momento. Saldo = `LimiteHorasBono` - `horasTotales` - horas de la app aún **por anotar** en FileMaker. Solo cuentan los bonos con `isEstadoBono = 1`. Sin conexión no se descuenta nada: el tiempo queda guardado y se cierra después.
 - **Por anotar / Anotado:** al pasar las horas a la línea del bono en FileMaker, márcalo en la ficha del bono para no contarlas dos veces. Una intervención anotada no se puede cambiar ni borrar aquí.

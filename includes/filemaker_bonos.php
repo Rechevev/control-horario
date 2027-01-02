@@ -89,7 +89,7 @@ function vincularCliente(int $clienteId, int $fmId, string $nombre): bool
     if ($fmId <= 0 || query('SELECT 1 FROM clientes WHERE fm_id = :f AND id <> :c', [':f' => $fmId, ':c' => $clienteId])->fetchColumn()) {
         return false;
     }
-    query('UPDATE clientes SET fm_id = :f, nombre = :n WHERE id = :c AND personal_de IS NULL', [':f' => $fmId, ':n' => mb_substr($nombre, 0, 190), ':c' => $clienteId]);
+    query('UPDATE clientes SET fm_id = :f, nombre = :n, activo = IF(archivado = 1, 1, activo), archivado = 0 WHERE id = :c AND personal_de IS NULL', [':f' => $fmId, ':n' => mb_substr($nombre, 0, 190), ':c' => $clienteId]);
     return true;
 }
 

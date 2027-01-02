@@ -6,26 +6,15 @@
 require __DIR__ . '/../includes/bootstrap.php';
 requireLogin();
 
-// Eliminar clientes locales: los personales, su dueño; los laborales, el admin y sincronizando antes con FileMaker
+// Vaciar la lista: la de personales, su dueño; la de laborales, el admin. Los trabajos hechos se conservan y FileMaker no se toca
 if (isPost() && input('accion') === 'eliminar_locales') {
     $personal = input('ambito') === 'personal';
     if (!$personal) {
         requireAdmin();
-        if (!fmActivo()) {
-            abort(404);
-        }
     }
-    try {
-        // Primero se sincroniza: si FileMaker no responde no se borra nada, y los que ya están allí se unen en vez de perderse
-        $r = $personal ? null : sincronizarClientes();
-        [$n, $quedan] = eliminarClientesLocales($personal);
-        flash('success', ($n === 1 ? '1 cliente local eliminado' : "$n clientes locales eliminados")
-            . ($r ? '. Sincronizado con FileMaker: ' . ($r['nuevos'] === 1 ? '1 cliente nuevo' : "{$r['nuevos']} clientes nuevos") : '') . '.');
-        $quedan && flash('warning', ($quedan === 1 ? 'Se conserva 1 cliente local' : "Se conservan $quedan clientes locales") . ' para no perder sus fichajes, proyectos o bonos.'
-            . ($personal ? '' : ' Si ya están en FileMaker con otro nombre, júntalos en «Sincronizar con FileMaker».'));
-    } catch (FileMakerError $ex) {
-        flash('danger', 'No se ha eliminado ningún cliente. ' . $ex->getMessage());
-    }
+    [$n, $conTrabajos] = vaciarClientes($personal);
+    flash('success', ($n === 1 ? '1 cliente quitado' : "$n clientes quitados") . ' de la lista.'
+        . ($conTrabajos ? ' Se conservan los trabajos de ' . ($conTrabajos === 1 ? '1 cliente.' : "$conTrabajos clientes.") : ''));
     redirect('clientes.php' . ($personal ? '?ambito=personal' : ''));
 }
 
@@ -34,7 +23,7 @@ $estado = isAdmin() && in_array($_GET['estado'] ?? '', ['inactivos', 'todos'], t
 $personal = ($_GET['ambito'] ?? '') === 'personal';
 $porPag = 30;
 
-$where = sqlClienteAmbito($personal, 'c');
+$where = sqlClienteAmbito($personal, 'c') . ' AND c.archivado = 0';
 $params = [];
 if ($estado === 'activos') {
     $where .= ' AND c.activo = 1';
@@ -88,8 +77,8 @@ require __DIR__ . '/../templates/header.php';
       <?php endif; ?>
     </form>
     <div class="btn-row">
-      <?php if ($personal || (fmActivo() && isAdmin())): ?>
-        <form method="post" data-confirm="<?= $personal ? '¿Eliminar tus clientes personales que no tengan fichajes ni proyectos?' : '¿Eliminar los clientes que solo están en la aplicación y sincronizar con FileMaker? Los que tengan fichajes, proyectos o bonos se conservan.' ?> No se puede deshacer.">
+      <?php if ($personal || isAdmin()): ?>
+        <form method="post" data-confirm="¿Vaciar la lista de clientes <?= $personal ? 'personales' : 'laborales' ?>? Los fichajes, las horas<?= $personal ? ' y los proyectos' : ', los proyectos y los bonos' ?> se conservan.<?= $personal ? '' : ' En FileMaker no se cambia nada.' ?>">
           <?= csrfField() ?>
           <input type="hidden" name="accion" value="eliminar_locales"><input type="hidden" name="ambito" value="<?= $personal ? 'personal' : 'laboral' ?>">
           <button class="btn btn-ghost text-danger"><?= icon('trash') ?> Eliminar clientes locales</button>

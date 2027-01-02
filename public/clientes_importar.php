@@ -120,7 +120,7 @@ if (isPost() && input('paso') === 'confirmar' && $datos) {
                 $choque = query('SELECT 1 FROM clientes WHERE nombre = :n AND id <> :id AND personal_de IS NULL', [':n' => $nombre, ':id' => $existe])->fetchColumn();
                 query(
                     'UPDATE clientes SET nombre = IF(:choque = 1, nombre, :n), nif = COALESCE(:nif, nif), email = COALESCE(:e, email),
-                            telefono = COALESCE(:t, telefono), notas = COALESCE(:no, notas), activo = 1
+                            telefono = COALESCE(:t, telefono), notas = COALESCE(:no, notas), activo = 1, archivado = 0
                       WHERE id = :id',
                     $v + [':choque' => $choque ? 1 : 0, ':id' => $existe]
                 );

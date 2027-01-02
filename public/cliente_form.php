@@ -86,6 +86,11 @@ if (isPost() && input('accion') !== 'borrar') {
         $errores['nombre'] = 'Indica el nombre (máx. 190 caracteres).';
     } elseif ($c['fm_id'] === null) {
         $dup = query('SELECT c.id FROM clientes c WHERE c.nombre = :n AND c.id <> :id AND ' . sqlClienteAmbito($personal, 'c'), [':n' => $c['nombre'], ':id' => $c['id'] ?? 0])->fetchColumn();
+        if ($dup && !$editar && cliente((int) $dup)['archivado']) {
+            desarchivarCliente((int) $dup);
+            flash('success', 'Este cliente ya tenía trabajos hechos: vuelve a la lista con ellos.');
+            redirect($volverA);
+        }
         if ($dup) {
             $errores['nombre'] = 'Ya existe un cliente con ese nombre.';
         }
@@ -102,9 +107,9 @@ if (isPost() && input('accion') !== 'borrar') {
                   ':t' => $c['telefono'] ?: null, ':no' => $c['notas'] ?: null, ':a' => (int) $c['activo'],
                   ':th' => $c['tipo_habitual'], ':cm' => $c['cuota_mensual'], ':fm' => $c['fm_id']];
         if ($editar) {
-            query('UPDATE clientes SET nombre = :n, nif = :nif, email = :e, telefono = :t, notas = :no, activo = :a,
+            query('UPDATE clientes SET nombre = :n, nif = :nif, email = :e, telefono = :t, notas = :no, activo = :a, archivado = IF(:a2 = 1, 0, archivado),
                     tipo_habitual = :th, cuota_mensual = :cm, fm_id = :fm WHERE id = :id',
-                $datos + [':id' => $c['id']]);
+                $datos + [':id' => $c['id'], ':a2' => (int) $c['activo']]);
             flash('success', 'Cliente actualizado.');
             redirect('cliente_form.php?id=' . (int) $c['id']);
         }

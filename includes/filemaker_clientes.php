@@ -89,10 +89,10 @@ function fmTodosLosClientes(): array
     return $todos;
 }
 
-/** Clientes laborales activos que aún no están en FileMaker: [id => nombre]. */
-function clientesSinVincular(): array
+/** Clientes laborales activos que aún no están en FileMaker: [id => nombre]. Con $archivados, también los quitados de la lista que tienen trabajos. */
+function clientesSinVincular(bool $archivados = false): array
 {
-    return query('SELECT id, nombre FROM clientes WHERE fm_id IS NULL AND personal_de IS NULL AND activo = 1 ORDER BY nombre')->fetchAll(PDO::FETCH_KEY_PAIR);
+    return query('SELECT id, nombre FROM clientes WHERE fm_id IS NULL AND personal_de IS NULL AND (activo = 1' . ($archivados ? ' OR archivado = 1' : '') . ') ORDER BY nombre')->fetchAll(PDO::FETCH_KEY_PAIR);
 }
 
 /** El único cliente sin vincular que se llama así, o null si no hay ninguno o hay varios. */
@@ -101,7 +101,7 @@ function sueltoConNombre(string $nombre): ?int
     static $porClave = null;
     if ($porClave === null) {
         $porClave = [];
-        foreach (clientesSinVincular() as $id => $n) {
+        foreach (clientesSinVincular(true) as $id => $n) {
             $porClave[claveNombre($n)][] = (int) $id;
         }
     }
@@ -117,6 +117,7 @@ function clienteDesdeFm(int $fmId): ?int
 {
     $busca = fn () => query('SELECT id FROM clientes WHERE fm_id = :f', [':f' => $fmId])->fetchColumn();
     if ($id = $busca()) {
+        desarchivarCliente((int) $id);
         return (int) $id;
     }
     $nombre = fmNombreCliente($fmId);
@@ -161,7 +162,7 @@ function unirConFm(int $clienteId, int $fmId, string $nombre): int
         }
         query('UPDATE clientes a JOIN clientes d ON d.id = :de
                   SET a.nif = COALESCE(a.nif, d.nif), a.email = COALESCE(a.email, d.email), a.telefono = COALESCE(a.telefono, d.telefono),
-                      a.notas = COALESCE(a.notas, d.notas), a.cuota_mensual = COALESCE(a.cuota_mensual, d.cuota_mensual), a.activo = 1
+                      a.notas = COALESCE(a.notas, d.notas), a.cuota_mensual = COALESCE(a.cuota_mensual, d.cuota_mensual), a.activo = 1, a.archivado = 0
                 WHERE a.id = :a', $de);
         query('DELETE FROM clientes WHERE id = :de', [':de' => $clienteId]);
         return $otro;
@@ -182,7 +183,7 @@ function sincronizarClientes(): array
         throw new FileMakerError('En FileMaker faltan ' . count($bajas) . ' de los ' . count($tengo) . ' clientes que tenía la aplicación. Parece otro archivo: no se ha cambiado nada.', -1);
     }
     $unidos = 0;
-    foreach (emparejarClientes(clientesSinVincular(), $todos) as $id => $p) {
+    foreach (emparejarClientes(clientesSinVincular(true), $todos) as $id => $p) {
         if ($p['seguro'] !== null) {
             unirConFm((int) $id, $p['seguro'], $todos[$p['seguro']]);
             $unidos++;
@@ -208,7 +209,9 @@ function sincronizarClientes(): array
             query('DELETE c FROM clientes c WHERE c.fm_id = :f AND ' . sqlClienteSinUso('c'), [':f' => $fm]);
             query('UPDATE clientes SET fm_id = NULL, fm_tarifa = 0 WHERE fm_id = :f', [':f' => $fm]);
         }
-        return ['nuevos' => count($nuevos), 'nombres' => count($nombres), 'unidos' => $unidos, 'bajas' => count($bajas)];
+        // Los que se quitaron de la lista vuelven a ella, con sus trabajos
+        $vuelven = query('UPDATE clientes SET activo = 1, archivado = 0 WHERE archivado = 1 AND fm_id IS NOT NULL')->rowCount();
+        return ['nuevos' => count($nuevos) + $vuelven, 'nombres' => count($nombres), 'unidos' => $unidos, 'bajas' => count($bajas)];
     });
 }
 

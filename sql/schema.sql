@@ -34,6 +34,7 @@ CREATE TABLE IF NOT EXISTS usuarios (
 --  usuario y nadie más los ve, ni a ellos ni a sus proyectos.
 --  tipo_habitual: tipo que se propone al fichar (NULL = automático).
 --  cuota_mensual: importe de la tarifa plana, solo informativo.
+--  archivado: quitado de la lista (activo = 0), pero con trabajos hechos.
 -- -------------------------------------------------------------
 CREATE TABLE IF NOT EXISTS clientes (
   id              INT UNSIGNED NOT NULL AUTO_INCREMENT,
@@ -49,6 +50,7 @@ CREATE TABLE IF NOT EXISTS clientes (
   fm_bono_pedido  TINYINT(1) NOT NULL DEFAULT 0,
   personal_de     INT UNSIGNED NULL,
   activo          TINYINT(1) NOT NULL DEFAULT 1,
+  archivado       TINYINT(1) NOT NULL DEFAULT 0,
   creado_por      INT UNSIGNED NULL,
   creado_en       DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
   actualizado_en  DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,

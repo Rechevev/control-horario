@@ -71,7 +71,7 @@ function anadirLinea(FileMaker $fm, string $destino, int $id, float $horas): voi
     ['presentacion' => $p, 'portal' => $portal, 'total' => $total] = FM_DESTINOS[$destino];
     $antes = $fm->registro($p, $id, $portal);
     $ultima = null;
-    $datos = ['fecha' => date('Y-m-d'), 'horas' => $horas, 'tecnico' => TECNICO, 'descripcion' => 'Prueba de la aplicación', 'tipo' => 'Software'];
+    $datos = ['fecha' => date('Y-m-d'), 'horas' => $horas, 'tecnico' => TECNICO, 'nombre' => 'Rubén Echeverría', 'descripcion' => 'Prueba de la aplicación', 'tipo' => 'Software'];
     fmEscribirLinea($fm, $destino, $id, $datos, null, function (int $u) use (&$ultima): void {
         $ultima = $u;
     });
@@ -82,6 +82,11 @@ function anadirLinea(FileMaker $fm, string $destino, int $id, float $horas): voi
     resultado($n === 1, $n === 1 ? "Línea de $horas h creada, y no se duplica al reintentar" : "Línea de $horas h: se han creado $n");
     $suma = round(fmSumaLineas($r, $portal), 2);
     resultado(FileMaker::numero($r['fieldData'][$total]) === $suma, "$total debe ser $suma y es " . valor($r['fieldData'][$total]));
+    if ($destino === 'tarifa') {
+        $nueva = array_column($r['portalData'][$portal], null, 'recordId')[fmUltimaLinea($r, $portal)];
+        $firma = valor($nueva["$portal::FirmaTecnico"] ?? '');
+        resultado($firma !== '(vacío)', "Técnico en pantalla: $firma");
+    }
     if ($destino === 'bono') {
         $estado = $suma < FileMaker::numero($r['fieldData']['LimiteHorasBono']) ? '1' : '0';
         resultado(valor($r['fieldData']['isEstadoBono']) === $estado, "isEstadoBono debe ser $estado y es " . valor($r['fieldData']['isEstadoBono']));

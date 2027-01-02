@@ -26,6 +26,7 @@ const FM_DESTINOS = [
     'bono'   => ['archivo' => 'bonos', 'presentacion' => 'BonosDeClientes', 'portal' => 'bono_lineasBONO', 'total' => 'horasTotales'],
     'tarifa' => ['archivo' => 'tarifasplanas', 'presentacion' => 'TarifasPlanas', 'portal' => 'TarifaPlana_Lineas', 'total' => 'HorasTotales'],
 ];
+const FM_TARIFA_LINEAS = 'Tabla Lineas';           // archivo tarifasplanas: todas las líneas
 const FM_ACTUACIONES = ['Software', 'Hardware', 'Copias de seguridad', 'Mantenimiento', 'Proyecto'];
 const FM_LIMITES = [10, 20, 30, 40, 50];            // horas para las que hay producto (Bono10…Bono50)
 const FM_HORAS_TARIFA = 10;                         // el único con precio de tarifa; el de los demás se negocia
@@ -51,10 +52,28 @@ function fmUltimaLinea(array $registro, string $portal): int
 }
 
 /**
+ * Nombre con el que aparece un técnico en las líneas de tarifa plana (FirmaTecnico): el más usado con
+ * su id en las últimas 300. Si aún no tiene ninguna, $nombre en mayúsculas, como se escribe allí.
+ */
+function fmFirmaTecnico(FileMaker $tarifas, string $id, string $nombre): string
+{
+    $veces = [];
+    foreach ($tarifas->registros(FM_TARIFA_LINEAS, null, max(1, $tarifas->total(FM_TARIFA_LINEAS) - 299)) as $l) {
+        $firma = trim((string) ($l['fieldData']['FirmaTecnico'] ?? ''));
+        if ($firma !== '' && trim((string) ($l['fieldData']['id_Tecnico'] ?? '')) === $id) {
+            $veces[$firma] = ($veces[$firma] ?? 0) + 1;
+        }
+    }
+    arsort($veces);
+    return (string) (array_key_first($veces) ?? mb_strtoupper(trim($nombre)));
+}
+
+/**
  * Añade una línea y pone al día el total y el estado. Si se cortó un intento anterior,
  * $ultimaAntes es la última línea que había entonces: si la nueva ya está, no se repite.
  * $avisar(int) recibe la última línea justo antes de escribir.
- * $d: fecha (AAAA-MM-DD), horas, tecnico, descripcion y tipo (solo tarifas).
+ * $d: fecha (AAAA-MM-DD), horas, tecnico (id), nombre (del técnico), descripcion y tipo (solo tarifas).
+ * La pantalla de tarifas enseña FirmaTecnico, no id_Tecnico; en los bonos ese campo no se usa.
  * Error con código 0: no se sabe si se escribió. Con otro código: seguro que no.
  */
 function fmEscribirLinea(FileMaker $fm, string $destino, int $registro, array $d, ?int $ultimaAntes = null, ?callable $avisar = null): void
@@ -78,13 +97,15 @@ function fmEscribirLinea(FileMaker $fm, string $destino, int $registro, array $d
     } elseif ((int) FileMaker::numero($r['fieldData']['isEstadoTarifa']) !== 1) {
         throw new FileMakerError('La tarifa plana se ha cerrado en FileMaker.', -1);
     }
+    $propios = $destino === 'tarifa'
+        ? ["$portal::TipoActuacion" => $d['tipo'], "$portal::FirmaTecnico" => fmFirmaTecnico($fm, $d['tecnico'], $d['nombre'])] : [];
     $avisar && $avisar(fmUltimaLinea($r, $portal));
     $fm->editar($p, $registro, $campos, $portal, [
         "$portal::FechaTrabajo" => date('m/d/Y', strtotime($d['fecha'])),
         "$portal::HoraTrabajo"  => round($d['horas'], 2),
         "$portal::Descripcion"  => $d['descripcion'],
         "$portal::id_Tecnico"   => $d['tecnico'],
-    ] + ($destino === 'tarifa' ? ["$portal::TipoActuacion" => $d['tipo']] : []), (string) ($r['modId'] ?? ''));
+    ] + $propios, (string) ($r['modId'] ?? ''));
 }
 
 /** Crea un bono (el número lo pone FileMaker). Devuelve su recordId. */
@@ -423,6 +444,7 @@ function anotarEnFm(int $fichajeId): ?string
                         'fecha'       => substr($f['inicio'], 0, 10),
                         'horas'       => $minutos / 60,
                         'tecnico'     => $f['fm_tecnico'],
+                        'nombre'      => $f['tecnico'],
                         'descripcion' => fmDescripcion($f),
                         'tipo'        => $l['tipo_actuacion'],
                     ], $l['estado'] === 'enviando' ? (int) $l['ultima_linea'] : null, fn (int $ultima) => query(
